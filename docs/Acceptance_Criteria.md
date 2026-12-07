@@ -3,7 +3,7 @@ maintainer: AI
 author: DawsonLin
 workspace: .
 ProjectFolder: .
-ProjectRootFolder: ..
+ProjectRootFolder: .
 ProjectCode: EVENT_HUB
 programming_language: go
 status: approved
