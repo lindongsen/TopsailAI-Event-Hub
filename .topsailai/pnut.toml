@@ -1,0 +1,415 @@
+# Author: DawsonLin
+# Email: lin_dongsen@126.com
+# Created: 2026-12-07
+# Purpose:
+#  pnut sandbox template for the TopsailAI-Event-Hub agent.
+#
+#  This file is a template, not a finished configuration. Every @TOKEN@ below is
+#  replaced at launch time by bin/_sandbox_exec.sh, because each value differs
+#  per host and per checkout. A committed file with absolute paths would be
+#  wrong everywhere except the machine that wrote it.
+#
+#  Tokens:
+#    TOPSAILAI_HOME    agent home, holds log, lock, task, memory
+#    PROJECT_WORKSPACE project directory the agent works in
+#    REPO_ROOT         git top level, may be above the workspace
+#    GIT_DIR           absolute git directory for this checkout
+#    GIT_COMMON_DIR    shared git directory, differs from GIT_DIR in a worktree
+#    VENV_DIR          virtualenv holding the interpreter, empty in a package
+#    UV_PYTHON_DIR     interpreter store the virtualenv symlinks into
+#    INSTALL_ROOT      directory holding bin/ and cli/, the program itself
+#
+#  Layout rule: the whole repository is mounted read-only first, then the
+#  writable exceptions are mounted on top. pnut applies entries in order, so a
+#  writable bind must follow the read-only bind that covers the same path.
+#
+#  Two pnut 0.2.1 constraints shape this file:
+#    1. seccomp_policy must appear before the first mount block, because a TOML
+#       array of tables captures every following key.
+#    2. A bind whose destination is the root is broken: the destination is
+#       trimmed to an empty string, no directory is created, and the mount fails
+#       with ENOENT. Every top-level directory is therefore listed explicitly.
+#
+#  This project is Go, not Python, so the confinement differs from the agent's
+#  own template in three ways:
+#    1. The Go toolchain needs no virtualenv. GOROOT is /usr/local/go<version>,
+#       which is already covered by the read-only /usr bind, and /usr/bin/go is a
+#       symlink into it, so the toolchain is reachable without an extra mount.
+#    2. The Go build and module caches must be writable, because a build writes
+#       compiled packages and a first build downloads modules. They are placed
+#       under @TOPSAILAI_HOME@ instead of the host's /opt/gocache and
+#       /opt/gopath, so no machine-specific path is baked into this file and the
+#       cache survives across launches while staying outside the project tree.
+#    3. The service reads EVENT_HUB_* variables, and the Python integration and
+#       BDD suites read EVENT_HUB_TEST_DATABASE_DSN. They are listed in the keep
+#       allowlist below, because clear = true drops anything not named there and
+#       a dropped DSN looks like a database failure rather than a confinement
+#       mistake.
+
+seccomp_policy = """
+POLICY seccomp {
+  ERRNO(1) {
+    mount, umount2, pivot_root, chroot, ptrace,
+    unshare, setns, clone3
+  }
+}
+USE seccomp DEFAULT ALLOW
+"""
+
+[sandbox]
+cwd = "@PROJECT_WORKSPACE@"
+die_with_parent = true
+no_new_privs = true
+
+[namespaces]
+user = true
+pid = true
+mount = true
+uts = true
+ipc = true
+# net = false keeps the host network namespace. This project needs it for two
+# reasons: the first build downloads modules through the configured proxy, and
+# the integration and BDD suites reach a real PostgreSQL on 127.0.0.1:5432 and
+# bind the service port. net = true would create a fresh network namespace whose
+# only interface is a down loopback, which makes both unreachable. Isolation is
+# therefore a separate decision from confinement: this template confines the
+# filesystem and leaves the network shared.
+net = false
+cgroup = true
+allow_nested_userns = false
+
+[uid_map]
+inside = 0
+outside = 0
+count = 1001
+
+[gid_map]
+inside = 0
+outside = 0
+count = 1001
+
+[env]
+clear = true
+# The keep list is an allowlist: clear = true drops every variable that is not
+# named here. A provider configuration that is missing from this list is
+# silently dropped, and the agent then starts with no endpoint and no key, which
+# looks like a provider failure rather than a confinement mistake. The LLM client
+# variables are therefore listed explicitly, together with the switches the
+# wrappers and the chat loop read at startup.
+#
+# The team variables are listed for the same reason. A manager launches each
+# member through a generated .agent script, and the member inherits this
+# namespace, so it never re-enters the sandbox and never re-reads a
+# configuration. Anything dropped here is therefore dropped for the member too:
+# without TOPSAILAI_TEAM_PATH the manager cannot list its members at all, and
+# without TOPSAILAI_PLUGIN_TOOLS the ai_team tool itself is never registered.
+keep = ["TERM", "LANG", "LC_ALL", "TZ", "TMPDIR", "USER", "LOGNAME", "SHELL",
+        "TOPSAILAI_HOME", "TOPSAILAI_PWD", "TOPSAILAI_PROJECT_WORKSPACE",
+        "TOPSAILAI_PROJECT_FOLDER", "SESSION_ID", "TOPSAILAI_SESSION_ID",
+        "DEBUG", "TOPSAILAI_AGENT_TYPE", "TOPSAILAI_CHAT_MULTI_LINE",
+        "TOPSAILAI_INTERACTIVE_MODE", "TOPSAILAI_ENABLED_TOOLS",
+        "TOPSAILAI_DISABLED_TOOLS", "TOPSAILAI_PLUGIN_INSTRUCTIONS",
+        "TOPSAILAI_HOOK_POINTS", "TOPSAILAI_CONTEXT_USER_MESSAGE",
+        "TOPSAILAI_SESSION_CATEGORY", "TOPSAILAI_MODEL", "TOPSAILAI_LLM_MODEL",
+        "TOPSAILAI_LOG_LEVEL", "TOPSAILAI_TOOL_APPROVAL_DEFAULT_TIMEOUT",
+        "OPENAI_API_BASE", "OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL",
+        "OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "AI_MODEL", "MODEL_SETTINGS",
+        "TOPSAILAI_MODEL_SETTINGS", "LLM_RESPONSE_STREAM", "PYTHONPATH",
+        "TOPSAILAI_USE_TOOL_CALLS", "TOPSAILAI_USE_TOOL_CALLS_MODEL_PREFIXES",
+        "TOPSAILAI_NEED_SYMBOL_FOR_ANSWER", "TOPSAILAI_ENABLE_SESSION_LOCK",
+        "TOPSAILAI_PRINT_TOOL_STAT", "TOPSAILAI_AUTO_SESSION_NAME_ENABLED",
+        "TOPSAILAI_LLM_FIRST_BYTE_TIMEOUT", "TOPSAILAI_LLM_RESPONSE_EVENTS_ENABLED",
+        "TOPSAILAI_AGENT2LLM_KEEP_MESSAGES_ACROSS_TURNS",
+        "TOPSAILAI_AUTO_CONTINUE_ON_INJECT_MESSAGE",
+        "TOPSAILAI_AGENT2LLM_INJECT_MESSAGE_ENABLED",
+        "TOPSAILAI_AGENT2LLM_INJECT_MESSAGE_FILE",
+        "TOPSAILAI_AGENT2LLM_INJECT_MESSAGE_SOURCE",
+        "TOPSAILAI_TEAM_PATH", "TOPSAILAI_PLUGIN_TOOLS",
+        "TOPSAILAI_TEAM_PROMPT", "TOPSAILAI_TEAM_ENV_KEYS",
+        "TOPSAILAI_TEAM_MANAGER_NAME", "TOPSAILAI_TEAM_MANAGER_ONLY_AGENT",
+        "TOPSAILAI_TEAM_AGENT_SESSION_NEED_SAVE_MESSAGE",
+        "TOPSAILAI_TEAM_SESSION_HEAD_AND_TAIL_OFFSET",
+        "TOPSAILAI_TEAM_PARALLEL_AGENTS_ENABLED",
+        "TOPSAILAI_TEAM_PARALLEL_AGENTS_MAX_CONCURRENCY",
+        "TOPSAILAI_TEAM_ASYNC_AGENTS_ENABLED",
+        "TOPSAILAI_TEAM_ASYNC_MAX_CONCURRENCY",
+        "TOPSAILAI_TEAM_ASYNC_MAX_RECORDS",
+        "TOPSAILAI_TEAM_ASYNC_WAIT_POLL_SECONDS",
+        "TOPSAILAI_TEAM_ASYNC_DETAIL_MAX_CHARS",
+        "TOPSAILAI_PRINT_ENABLED", "TOPSAILAI_PRINT_STEP_MODE",
+        "TOPSAILAI_PRINT_COLOR_ENABLED", "NO_COLOR",
+        "TOPSAILAI_ENABLE_SESSION_TEE_OUT", "TOPSAILAI_INPUT_PIPE_ENABLED",
+        "TOPSAILAI_AGENT_ROLE", "TOPSAILAI_AGENT_NAME", "TOPSAILAI_HUMAN_NAME",
+        "TOPSAILAI_MAX_COMPLETION_TOKENS", "TOPSAILAI_TEMPERATURE",
+        "TOPSAILAI_TOP_P", "TOPSAILAI_FREQUENCY_PENALTY",
+        "TOPSAILAI_STREAM_PROGRESS", "TOPSAILAI_CHAT_INTERACTIVE_MODE",
+        "TOPSAILAI_CONTEXT_MESSAGES_QUANTITY_THRESHOLD",
+        "TOPSAILAI_AGENT2LLM_MESSAGES_QUANTITY_THRESHOLD",
+        "TOPSAILAI_USER2AGENT_MESSAGES_QUANTITY_THRESHOLD",
+        "TOPSAILAI_AGENT2LLM_TOKEN_SUMMARIZE_THRESHOLD",
+        "TOPSAILAI_USER2AGENT_TOKEN_SUMMARIZE_THRESHOLD",
+        "TOPSAILAI_MODEL_MAX_CONTEXT_MAP", "TOPSAILAI_MODEL_MAX_CONTEXT_DEFAULT",
+        "TOPSAILAI_CONTEXT_LOW_WATERMARK_RATIO",
+        "TOPSAILAI_CONTEXT_HIGH_WATERMARK_RATIO",
+        "TOPSAILAI_CONTEXT_SUMMARY_OP_MARGIN", "TOPSAILAI_CONTEXT_TOKEN_SAFETY_COEF",
+        "TOPSAILAI_CONTEXT_ONE_MESSAGE_MAX_KB", "TOPSAILAI_SESSION_HEAD_TAIL_OFFSET",
+        "CONTEXT_HISTORY_MANAGERS", "CONTEXT_MESSAGES_SLIM_THRESHOLD_LENGTH",
+        "CONTEXT_MESSAGES_SLIM_THRESHOLD_TOKENS",
+        "CONTEXT_MESSAGES_SLIM_THRESHOLD_UNCACHED_TOKENS",
+        "TOPSAILAI_CONTEXT_SUMMARY_MODE", "TOPSAILAI_CONTEXT_SUMMARY_PROCESSOR",
+        "TOPSAILAI_SUMMARY_PROMPT", "TOPSAILAI_SUMMARY_PROMPT_EXTRA_MAP",
+        "TOPSAILAI_CTX_SUMMARY_KEEP_SESSION_MESSAGES",
+        "TOPSAILAI_CTX_SUMMARY_KEEP_FIRST_TASK_MESSAGE",
+        "TOPSAILAI_HOOK_FINAL_SUMMARIZE_INTO_SESSION",
+        "TOPSAILAI_PROMPT_WHEN_NO_TOOL_CALL", "TOPSAILAI_REFUSE_SEVERE_REPETITION",
+        "TOPSAILAI_SEVERE_REPETITION_MAX_CONSECUTIVE",
+        "TOPSAILAI_HEAVY_TASK_THRESHOLD_CONTINUOUS_SUMMARY_TIMES",
+        "TOPSAILAI_HEAVY_TASK_PROMPT", "TOPSAILAI_SUMMARY_WINDOW_SIZE",
+        "TOPSAILAI_SUMMARY_WINDOW_MAX_SUMMARIES", "TOPSAILAI_FLAG_DUMP_MESSAGES",
+        "TOPSAILAI_CONTEXT_LOAD_USER_MD_ENABLED",
+        "TOPSAILAI_ENABLE_PARALLEL_TOOL_CALLS", "TOPSAILAI_DUP_TOOL_CALL_ENABLED",
+        "TOPSAILAI_DUP_TOOL_CALL_NOTICE", "TOPSAILAI_LLM_FIRST_BYTE_TIMEOUT_RAISE",
+        "TOPSAILAI_LLM_REQUEST_WALL_CLOCK_BUDGET_SEC",
+        "TOPSAILAI_LLM_RESPONSE_EVENTS_MAX_PAYLOAD_BYTES",
+        "TOPSAILAI_LLM_RESPONSE_EVENTS_INCLUDE_RAW",
+        "TOPSAILAI_LLM_RESPONSE_EVENTS_STREAM_CHUNK_SAMPLE",
+        "TOPSAILAI_LLM_SPECIAL_RESPONSES_FOR_RETRY",
+        "TOPSAILAI_LLM_NULL_RESPONSE_RECOVERY_ENABLED",
+        "TOPSAILAI_LLM_NULL_RESPONSE_RECOVERY_MESSAGE",
+        "TOPSAILAI_LLM_NON_RETRYABLE_BAD_REQUEST_MARKERS",
+        "TOPSAILAI_LLM_EXTRA_BODY", "TOPSAILAI_LLM_EXTRA_BODY_MAP",
+        "TOPSAILAI_JEV_BASE_URL", "TOPSAILAI_JEV_API_KEY", "TOPSAILAI_JEV_MODEL",
+        "TOPSAILAI_JEV_TIMEOUT_SECONDS", "TOPSAILAI_JEV_MAX_RETRIES",
+        "TOPSAILAI_JEV_MAX_CONTEXT_MESSAGES", "TOPSAILAI_JEV_MAX_CONTEXT_CHARS",
+        "TOPSAILAI_AGENT2LLM_SUMMARY_SESSION_MAX_RATIO",
+        "TOPSAILAI_AGENT2LLM_SUMMARY_MIN_EXTRA_MESSAGES",
+        "TOPSAILAI_AGENT2LLM_SUMMARY_TOKEN_RESERVE",
+        "TOPSAILAI_USER2AGENT_SUMMARY_TOKEN_RESERVE",
+        "TOPSAILAI_CONTEXT_SUMMARY_OBSERVATION_RELEASE_RATIO",
+        "TOPSAILAI_REALTIME_TOKEN_CALCULATION",
+        "TOPSAILAI_SYMBOL_STARTSWITH_ANSWER", "TOPSAILAI_SAVE_RESULT_TO_FILE",
+        "TOPSAILAI_ARCHIVE_MESSAGE_ENABLED", "TOPSAILAI_DISABLE_ROOT_LOGGER_CONFIG",
+        "TOPSAILAI_LOG_SUMMARIZE_MESSAGE_IDENTITY_CHANGES",
+        "TOPSAILAI_TERMINAL_TITLE_ENABLED", "TOPSAILAI_TERMINAL_TITLE_FORMAT",
+        "TOPSAILAI_INPUT_HISTORY_MAX_SIZE", "TOPSAILAI_INPUT_HISTORY_MAX_BACKUP",
+        "TOPSAILAI_HISTORY_LOAD_MAX_ENTRIES", "TOPSAILAI_PROJECT_HISTORY_MAX_SIZE",
+        "TOPSAILAI_PROJECT_HISTORY_MAX_BACKUP", "TOPSAILAI_PRINT_TOOL_PROMPT",
+        "TOPSAILAI_PROJECT_WORKSPACE_LOCK_ENABLED",
+        "TOPSAILAI_PROJECT_WORKSPACE_LOCK_TIMEOUT",
+        "TOPSAILAI_SESSION_LOCK_WAIT_TIMEOUT",
+        "TOPSAILAI_SESSION_LOCK_FILE_NEED_DELETE",
+        "TOPSAILAI_CONVERT_THOUGHT_TO_FINAL_ENABLED", "PURE_SYSTEM_PROMPT",
+        "SYSTEM_PROMPT", "SYSTEM_PROMPT_EXTRA_FILES", "ENV_PROMPT",
+        "MAX_TOKENS", "TEMPERATURE", "TOP_P", "FREQUENCY_PENALTY",
+        "TOPSAILAI_AUTO_SESSION_NAME_MAX_LENGTH", "TOPSAILAI_INPUT_PIPE_TIMEOUT",
+        "DEBUG_PRINT_TRUNCATE_LENGTH",
+        # Go toolchain. These are kept so an operator's own values pass through
+        # instead of being silently replaced by a default. GOPATH, GOMODCACHE,
+        # GOCACHE and GOTOOLCHAIN are set explicitly below, so they are not
+        # listed here; the rest have no safe value this template can guess.
+        "GOFLAGS", "GOPROXY", "GOSUMDB", "GONOSUMDB", "GONOSUMCHECK",
+        "GOPRIVATE", "GONOPROXY", "GOINSECURE", "GOVCS", "GOMAXPROCS",
+        "CGO_ENABLED", "GOOS", "GOARCH", "GOEXPERIMENT", "GODEBUG",
+        "GOTMPDIR", "GOENV",
+        # Service configuration. The service also loads .env.local and .env from
+        # its startup directory, which is the recommended place for a deployment
+        # value because those files are gitignored. These entries exist so an
+        # operator who exports a value instead is not silently ignored.
+        "EVENT_HUB_PORT", "EVENT_HUB_HOST", "EVENT_HUB_DATABASE_DSN",
+        "EVENT_HUB_SHUTDOWN_TIMEOUT_SECONDS", "EVENT_HUB_AUDIT_WRITE_FAIL_CLOSED",
+        "EVENT_HUB_DEFAULT_LIST_LIMIT", "EVENT_HUB_MAX_LIST_LIMIT",
+        "EVENT_HUB_DELIVERY_MAX_ATTEMPTS", "EVENT_HUB_DELIVERY_BACKOFF_BASE_MS",
+        "EVENT_HUB_DELIVERY_TIMEOUT_SECONDS", "EVENT_HUB_DELIVERY_POLL_INTERVAL_MS",
+        "EVENT_HUB_LOG_LEVEL", "EVENT_HUB_LOG_OUTPUT", "EVENT_HUB_LOG_FILE_PATH",
+        "EVENT_HUB_LOG_MAX_SIZE_MB", "EVENT_HUB_LOG_MAX_BACKUPS",
+        "EVENT_HUB_LOG_MAX_AGE_DAYS", "EVENT_HUB_REDACT_FIELDS",
+        "EVENT_HUB_TEST_DATABASE_DSN"]
+
+# Values the sandbox sets for itself.
+#
+# HOME points at a scratch directory so git reads the safe.directory override
+# below instead of the operator's real configuration. TOPSAILAI_SANDBOX_ACTIVE is
+# the fast nesting latch; _sandbox_exec.sh also checks uid_map, so a caller
+# cannot disable the guard by unsetting it.
+#
+# PATH carries the workspace bin directory because a team member is launched
+# through a generated .agent script that ends with a bare `team_agent "$@"`.
+# Without this entry the member dies with "team_agent: command not found", which
+# reads as a missing installation rather than a confinement mistake. The
+# virtualenv stays first so the confined interpreter is still the one chosen, and
+# /usr/bin supplies `go`, which is a symlink into the read-only /usr mount.
+#
+# The Go caches live under the agent home rather than at the host's /opt/gocache
+# and /opt/gopath. The home is already a writable mount, so a build can write
+# compiled packages and a first build can download modules, and no
+# machine-specific path is baked into this template. GOTOOLCHAIN=local makes a
+# toolchain mismatch fail loudly instead of silently downloading a second
+# toolchain, which would otherwise turn a version problem into a network problem.
+[env.set]
+HOME = "/sandbox-home"
+TOPSAILAI_SANDBOX_ACTIVE = "1"
+TMPDIR = "/tmp"
+GOTOOLCHAIN = "local"
+GOPATH = "@TOPSAILAI_HOME@/cache/go-path"
+GOMODCACHE = "@TOPSAILAI_HOME@/cache/go-mod"
+GOCACHE = "@TOPSAILAI_HOME@/cache/go-build"
+PATH = "@VENV_DIR@/bin:@PROJECT_WORKSPACE@/bin:/usr/local/bin:/usr/bin:/bin"
+
+[rlimits]
+nofile = 4096
+nproc = 512
+# The shared memory database at @TOPSAILAI_HOME@/memory.db is a single file that
+# every session appends to, and it already exceeds 512 MB. A write that crosses
+# the limit fails with EFBIG, which SQLite reports as "disk I/O error" and which
+# reads as a corrupt database rather than as a confinement limit. The value below
+# leaves headroom for the database to keep growing; reclaiming space instead is
+# not a fix, because most of the file is live chat history rather than free pages.
+fsize_mb = 4096
+as_mb = 8388608
+core_mb = 0
+
+# CAP_DAC_OVERRIDE is required because the sandbox runs as uid 0 while the git
+# directory may be owned by another uid with mode 755. It permits bypassing file
+# permission bits only: it does not permit mounting, changing identity, or
+# changing the root, all of which the seccomp policy above also blocks.
+[capabilities]
+keep = ["CAP_DAC_OVERRIDE"]
+
+# --- system, read-only ---
+
+[[mount]]
+type = "bind"
+src = "/usr"
+dst = "/usr"
+read_only = true
+
+[[mount]]
+type = "bind"
+src = "/bin"
+dst = "/bin"
+read_only = true
+
+[[mount]]
+type = "bind"
+src = "/sbin"
+dst = "/sbin"
+read_only = true
+
+[[mount]]
+type = "bind"
+src = "/lib"
+dst = "/lib"
+read_only = true
+
+[[mount]]
+type = "bind"
+src = "/lib64"
+dst = "/lib64"
+read_only = true
+
+[[mount]]
+type = "bind"
+src = "/etc"
+dst = "/etc"
+read_only = true
+
+# A fresh procfs cannot be mounted without privilege, so the host procfs is
+# bound read-only instead. This is the same workaround bubblewrap needs.
+[[mount]]
+type = "bind"
+src = "/proc"
+dst = "/proc"
+read_only = true
+
+# --- repository, read-only parent then writable exceptions ---
+
+[[mount]]
+type = "bind"
+src = "@REPO_ROOT@"
+dst = "@REPO_ROOT@"
+read_only = true
+
+[[mount]]
+type = "bind"
+src = "@PROJECT_WORKSPACE@"
+dst = "@PROJECT_WORKSPACE@"
+read_only = false
+
+[[mount]]
+type = "bind"
+src = "@GIT_DIR@"
+dst = "@GIT_DIR@"
+read_only = false
+
+# A linked worktree stores only its own administrative files under the shared
+# git directory, so the shared directory must be reachable as well.
+[[mount]]
+type = "bind"
+src = "@GIT_COMMON_DIR@"
+dst = "@GIT_COMMON_DIR@"
+read_only = false
+
+# The Python integration and BDD suites run from this virtualenv, so it must be
+# writable for the interpreter's bytecode cache. It sits inside the workspace and
+# is therefore already covered by the writable workspace bind; the entry is kept
+# so the mount set stays correct if the virtualenv ever moves outside the tree.
+[[mount]]
+type = "bind"
+src = "@VENV_DIR@"
+dst = "@VENV_DIR@"
+read_only = false
+
+# The virtualenv interpreter is a symlink into this store. Without it the
+# symlink dangles and the wrapper falls back to the system interpreter.
+[[mount]]
+type = "bind"
+src = "@UV_PYTHON_DIR@"
+dst = "@UV_PYTHON_DIR@"
+read_only = true
+
+# The install root holds bin/ and cli/. A source checkout needs it for the .py
+# sources; a Cython package needs it for the ELF executables and the extension
+# modules beside them. It is mounted read-only because the program itself is not
+# something the agent should rewrite, and it is listed after the repository so a
+# package unpacked inside a checkout keeps the narrower permission.
+[[mount]]
+type = "bind"
+src = "@INSTALL_ROOT@"
+dst = "@INSTALL_ROOT@"
+read_only = true
+
+# --- agent home, writable ---
+#
+# This mount also carries the Go build and module caches declared in [env.set],
+# so a build inside the sandbox writes there rather than to the host's shared
+# /opt/gocache and /opt/gopath.
+
+[[mount]]
+type = "bind"
+src = "@TOPSAILAI_HOME@"
+dst = "@TOPSAILAI_HOME@"
+read_only = false
+
+# --- git safe.directory ---
+#
+# The git directory may be owned by a different uid than the sandbox process, so
+# git refuses to operate on it. The override lives under the sandbox HOME because
+# git resolves its global configuration from there.
+
+[[mount]]
+type = "file"
+dst = "/sandbox-home/.gitconfig"
+content = "[safe]\n\tdirectory = *\n"
+
+# --- scratch ---
+#
+# The size is measured, not guessed. A cold `go build` of this module writes its
+# intermediate link objects into TMPDIR and peaked at 271 MB on this host, so the
+# 256 MB this template first carried would have failed the link step with ENOSPC
+# while every earlier stage reported success. 1 GiB leaves room for a parallel
+# build and for the test binaries, and it is still a bound: the tmpfs is memory,
+# so an unbounded scratch directory would let one runaway build consume the host.
+[[mount]]
+type = "tmpfs"
+dst = "/tmp"
+size = 1073741824
