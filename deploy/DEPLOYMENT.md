@@ -64,17 +64,17 @@ fails fast with a clear message instead of starting with an empty DSN.
 
 ## Start
 
-PostgreSQL is shared middleware with its own compose project at the repository root
-`deploy/postgres/`. `depends_on` cannot cross compose files, so start in this order:
+PostgreSQL is external middleware that this repository does not orchestrate.
+`depends_on` cannot cross compose files, so start in this order:
 
-1. Start the shared PostgreSQL project from the repository root `deploy/postgres/`.
+1. Start the PostgreSQL instance this service connects to.
 2. Wait until it is healthy:
 
    ```
-   docker inspect --format '{{.State.Health.Status}}' data-hub-postgres
+   docker inspect --format '{{.State.Health.Status}}' <postgres-container>
    ```
 
-3. Start this project from `event_hub/deploy/`:
+3. Start this project from `deploy/`:
 
    ```
    docker compose up -d

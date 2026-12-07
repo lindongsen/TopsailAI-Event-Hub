@@ -1,17 +1,16 @@
 # event_hub application Docker Compose deployment (data-hub-event-hub)
 #
-# Runs the event_hub application only. PostgreSQL is shared data-hub middleware:
-# its orchestration lives in the data-hub repository root deploy/postgres/ and is
-# a separate compose project, so depends_on cannot cross compose files and is
-# deliberately not used here.
+# Runs the event_hub application only. PostgreSQL is external middleware that
+# this repository does not orchestrate: it is a separate compose project, so
+# depends_on cannot cross compose files and is deliberately not used here.
 #
 #   event_hub : host ${EVENT_HUB_HOST_PORT} -> container 8005
 #
 # Start order (operational rule, because depends_on cannot cross compose files):
-#   1. start the shared middleware project from the repository root deploy/postgres/
+#   1. start the PostgreSQL instance this service connects to
 #   2. wait until it is healthy:
-#        docker inspect --format '{{.State.Health.Status}}' data-hub-postgres
-#   3. then start this project from event_hub/deploy/:
+#        docker inspect --format '{{.State.Health.Status}}' <postgres-container>
+#   3. then start this project from deploy/:
 #        docker compose up -d
 # Stop in reverse order: this compose project first, then the postgres project.
 # A `docker compose down` in one project never affects the other.
@@ -30,9 +29,9 @@
 # is `required: true`, so compose fails fast with a clear message when the file is
 # missing instead of starting with an empty DSN.
 #
-# Image tag: immutable YYYYMMDDHHMMSS. Build the image from the event_hub project
-# root, then export the tag:
-#   cd .. && docker build -f deploy/Dockerfile -t data-hub-event-hub:$(date -u +%Y%m%d%H%M%S) .
+# Image tag: immutable YYYYMMDDHHMMSS. Build the image from the project root, then
+# export the tag:
+#   docker build -f deploy/Dockerfile -t data-hub-event-hub:$(date -u +%Y%m%d%H%M%S) .
 #   export EVENT_HUB_IMAGE_TAG=<that tag>
 # A mutable `latest` is intentionally not accepted as the only tag, so
 # EVENT_HUB_IMAGE_TAG has no default and compose fails fast when it is unset.
