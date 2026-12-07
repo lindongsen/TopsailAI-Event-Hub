@@ -28,11 +28,11 @@ mode must mount one.
 
 ## Build the image
 
-Run from the `event_hub/` project root, because the build context must be that
+Run from the repository root, because the build context must be that
 root:
 
 ```
-docker build -f deploy/Dockerfile -t data-hub-event-hub:$(date -u +%Y%m%d%H%M%S) .
+docker build -f deploy/Dockerfile -t event-hub:$(date -u +%Y%m%d%H%M%S) .
 ```
 
 Tags are immutable `YYYYMMDDHHMMSS` timestamps. A mutable `latest` may exist as an
@@ -49,7 +49,7 @@ chmod 600 deploy/event_hub.secrets.env
 ```
 
 `EVENT_HUB_DATABASE_DSN` is the only required key. The database name inside it is
-replaced with the fixed constant `data_hub_event_hub` during startup, so the
+replaced with the fixed constant `event_hub` during startup, so the
 `dbname` in the DSN is not authoritative; every other setting, including
 `sslmode`, is preserved.
 
@@ -83,7 +83,7 @@ PostgreSQL is external middleware that this repository does not orchestrate.
 Stop in reverse order: this project first, then the PostgreSQL project. A
 `docker compose down` in one project never affects the other.
 
-The application database `data_hub_event_hub` is created idempotently during the
+The application database `event_hub` is created idempotently during the
 server's own startup, together with the embedded migrations. This compose file
 never creates the database itself and never pre-creates it in the middleware.
 

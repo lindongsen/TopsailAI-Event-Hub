@@ -13,7 +13,7 @@ from typing import Any
 import psycopg
 
 DEFAULT_DSN = (
-    "host=127.0.0.1 port=5432 user=data_hub dbname=data_hub_event_hub sslmode=disable"
+    "host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable"
 )
 
 

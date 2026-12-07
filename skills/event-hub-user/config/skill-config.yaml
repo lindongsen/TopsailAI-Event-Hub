@@ -5,11 +5,11 @@
 #
 #   1. Command-line option, for example --api-url
 #   2. Environment variable, for example EVENT_HUB_URL
-#   3. /run/data_hub/event_hub.env
+#   3. /run/event_hub/event_hub.env
 #   4. This file
 #
 # The caller identity is never stored here. It is read from EXTERNAL_USER_ID or
-# from /run/data_hub/event_hub.env, because a committed file must not carry an
+# from /run/event_hub/event_hub.env, because a committed file must not carry an
 # identity that belongs to one deployment.
 
 # Base URL of the event_hub HTTP API.

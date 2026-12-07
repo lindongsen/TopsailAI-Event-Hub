@@ -15,10 +15,10 @@ type Config struct {
 	Port int    `env:"EVENT_HUB_PORT" default:"8005"`
 	Host string `env:"EVENT_HUB_HOST" default:""`
 
-	// DatabaseDSN points at the shared PostgreSQL instance. The database name
+	// DatabaseDSN points at the PostgreSQL instance. The database name
 	// is fixed by the bootstrap step, so the DSN only supplies connection
 	// settings and credentials.
-	DatabaseDSN string `env:"EVENT_HUB_DATABASE_DSN" default:"host=127.0.0.1 port=5432 user=data_hub dbname=data_hub_event_hub sslmode=disable"`
+	DatabaseDSN string `env:"EVENT_HUB_DATABASE_DSN" default:"host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable"`
 
 	// AuditWriteFailClosed selects the behaviour when an audit record cannot be
 	// persisted. The default refuses the operation instead of discarding the
@@ -68,7 +68,7 @@ func DefaultConfig() *Config {
 	return &Config{
 		Port:                   8005,
 		Host:                   "",
-		DatabaseDSN:            "host=127.0.0.1 port=5432 user=data_hub dbname=data_hub_event_hub sslmode=disable",
+		DatabaseDSN:            "host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable",
 		AuditWriteFailClosed:   true,
 		DefaultListLimit:       20,
 		MaxListLimit:           100,

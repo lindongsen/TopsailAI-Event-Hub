@@ -12,3 +12,6 @@ bin/
 
 .coverage
 coverage.out
+
+.venv/
+*.egg-info/

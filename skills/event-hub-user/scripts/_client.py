@@ -6,7 +6,7 @@ Configuration is resolved in four levels, highest priority first:
 
 1. Command-line option, for example ``--api-url``.
 2. Environment variable, for example ``EVENT_HUB_URL``.
-3. ``/run/data_hub/event_hub.env``.
+3. ``/run/event_hub/event_hub.env``.
 4. ``config/skill-config.yaml``.
 
 The caller identity is never read from ``config/skill-config.yaml``, because a
@@ -27,7 +27,7 @@ from typing import Any
 
 DEFAULT_API_URL = "http://localhost:8005"
 DEFAULT_TIMEOUT = 30
-ENV_FILE = "/run/data_hub/event_hub.env"
+ENV_FILE = "/run/event_hub/event_hub.env"
 CONFIG_RELATIVE_PATH = "config/skill-config.yaml"
 IDENTITY_VARIABLE = "EXTERNAL_USER_ID"
 URL_VARIABLE = "EVENT_HUB_URL"

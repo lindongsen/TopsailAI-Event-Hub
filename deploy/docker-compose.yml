@@ -1,4 +1,4 @@
-# event_hub application Docker Compose deployment (data-hub-event-hub)
+# event_hub application Docker Compose deployment (event-hub)
 #
 # Runs the event_hub application only. PostgreSQL is external middleware that
 # this repository does not orchestrate: it is a separate compose project, so
@@ -15,7 +15,7 @@
 # Stop in reverse order: this compose project first, then the postgres project.
 # A `docker compose down` in one project never affects the other.
 #
-# The application database `data_hub_event_hub` is owned by this application. It
+# The application database `event_hub` is owned by this application. It
 # is created idempotently during the server's own startup, together with the
 # embedded migrations. This compose file therefore never implements database
 # creation itself and never pre-creates the database in the middleware.
@@ -31,7 +31,7 @@
 #
 # Image tag: immutable YYYYMMDDHHMMSS. Build the image from the project root, then
 # export the tag:
-#   docker build -f deploy/Dockerfile -t data-hub-event-hub:$(date -u +%Y%m%d%H%M%S) .
+#   docker build -f deploy/Dockerfile -t event-hub:$(date -u +%Y%m%d%H%M%S) .
 #   export EVENT_HUB_IMAGE_TAG=<that tag>
 # A mutable `latest` is intentionally not accepted as the only tag, so
 # EVENT_HUB_IMAGE_TAG has no default and compose fails fast when it is unset.
@@ -51,15 +51,15 @@
 # cmd/main.go. There is no separate worker service to orchestrate here, and no
 # leader election, because one container owns the pending-delivery queue.
 
-name: data-hub-event-hub
+name: event-hub
 
 services:
   event_hub:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: data-hub-event-hub:${EVENT_HUB_IMAGE_TAG:?EVENT_HUB_IMAGE_TAG is required, e.g. export EVENT_HUB_IMAGE_TAG=$(date -u +%Y%m%d%H%M%S)}
-    container_name: data-hub-event-hub
+    image: event-hub:${EVENT_HUB_IMAGE_TAG:?EVENT_HUB_IMAGE_TAG is required, e.g. export EVENT_HUB_IMAGE_TAG=$(date -u +%Y%m%d%H%M%S)}
+    container_name: event-hub
     restart: unless-stopped
     # env_file is the single source of EVENT_HUB_* configuration so that no
     # credential is duplicated in this file. The `environment` entries below take
@@ -76,7 +76,7 @@ services:
     ports:
       - "${EVENT_HUB_HOST_PORT:-8005}:8005"
     networks:
-      - data_hub_net
+      - event_hub_net
     healthcheck:
       # The runtime image is Alpine and ships busybox wget but not curl, so the
       # probe uses wget. busybox wget exits non-zero on 4xx/5xx, which means a 503
@@ -90,6 +90,6 @@ services:
       start_period: 60s
 
 networks:
-  data_hub_net:
+  event_hub_net:
     external: true
     name: ${EVENT_HUB_DOCKER_NETWORK:?EVENT_HUB_DOCKER_NETWORK is required, e.g. export EVENT_HUB_DOCKER_NETWORK=<existing docker network name>}

@@ -129,7 +129,7 @@ x-external-user-id: <external_id>
 ```
 
 The scripts read the value from `EXTERNAL_USER_ID`, then from
-`/run/data_hub/event_hub.env`, then from `--external-id`.
+`/run/event_hub/event_hub.env`, then from `--external-id`.
 
 There is no admin role. `event_hub` permanently exposes no bearer authentication,
 no admin API key, and no `DATA_HUB_ADMIN_API_KEY` support. This is a contract
@@ -262,7 +262,7 @@ Scripts resolve configuration in this order, highest priority first:
 
 1. Command-line option, for example `--api-url`.
 2. Environment variable, for example `EVENT_HUB_URL` or `EXTERNAL_USER_ID`.
-3. `/run/data_hub/event_hub.env`.
+3. `/run/event_hub/event_hub.env`.
 4. `config/skill-config.yaml`.
 
 The caller identity is never stored in `config/skill-config.yaml`, because a

@@ -98,11 +98,11 @@ func TestInitialSchemaUsesMillisecondTimestamps(t *testing.T) {
 // fixed by code, not taken from input.
 func TestBootstrapDSNsDeriveFixedDatabaseName(t *testing.T) {
 	maintenanceDSN, targetDSN, err := db.BootstrapDSNs(
-		"host=127.0.0.1 port=5432 user=data_hub dbname=ignored sslmode=disable")
+		"host=127.0.0.1 port=5432 user=event_hub dbname=ignored sslmode=disable")
 	require.NoError(t, err)
 
 	assert.Contains(t, maintenanceDSN, "/postgres")
-	assert.Contains(t, targetDSN, "/data_hub_event_hub")
+	assert.Contains(t, targetDSN, "/event_hub")
 	assert.NotContains(t, targetDSN, "ignored", "the database name must not come from the DSN")
 }
 
@@ -110,7 +110,7 @@ func TestBootstrapDSNsDeriveFixedDatabaseName(t *testing.T) {
 // ambiguous `password= dbname=` form that makes drivers swallow later keys.
 func TestBootstrapDSNsOmitsEmptyPassword(t *testing.T) {
 	_, targetDSN, err := db.BootstrapDSNs(
-		"host=127.0.0.1 port=5432 user=data_hub dbname=data_hub_event_hub sslmode=disable")
+		"host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable")
 	require.NoError(t, err)
 
 	assert.NotContains(t, targetDSN, "password")
@@ -120,11 +120,11 @@ func TestBootstrapDSNsOmitsEmptyPassword(t *testing.T) {
 // TestBootstrapDSNsKeepsPassword proves a supplied password survives the rewrite.
 func TestBootstrapDSNsKeepsPassword(t *testing.T) {
 	_, targetDSN, err := db.BootstrapDSNs(
-		"host=127.0.0.1 port=5432 user=data_hub password=secret dbname=data_hub_event_hub sslmode=disable")
+		"host=127.0.0.1 port=5432 user=event_hub password=secret dbname=event_hub sslmode=disable")
 	require.NoError(t, err)
 
 	assert.Contains(t, targetDSN, "secret")
-	assert.Contains(t, targetDSN, "/data_hub_event_hub")
+	assert.Contains(t, targetDSN, "/event_hub")
 }
 
 // TestBootstrapDSNsRejectsMalformedDSN proves a bad DSN fails loudly at startup.

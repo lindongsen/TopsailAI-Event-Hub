@@ -1,10 +1,10 @@
-# event_hub runtime image (data-hub-event-hub)
+# event_hub runtime image (event-hub)
 #
 # Build context MUST be the event_hub project root, so every COPY path below is
-# relative to that root. Run the build from `event_hub/`:
+# relative to that root. Run the build from the repository root:
 #
 #   docker build -f deploy/Dockerfile \
-#     -t data-hub-event-hub:$(date -u +%Y%m%d%H%M%S) .
+#     -t event-hub:$(date -u +%Y%m%d%H%M%S) .
 #
 # Image tags are immutable YYYYMMDDHHMMSS timestamps. Never publish a mutable
 # `latest` as the only tag; `latest` may only ever be an additional convenience

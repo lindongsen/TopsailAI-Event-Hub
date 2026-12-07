@@ -642,7 +642,7 @@ Alerta 只借鉴了一部分，这一点必须说清楚。调研推荐的是"事
 ## 假设与约束
 
 - 实现语言是 Go。服务用标准 Go 工具链构建，不依赖 CGO。
-- PostgreSQL 作为存储，使用共享实例上的 `data_hub_event_hub` 数据库。
+- PostgreSQL 作为存储，使用独立的 `event_hub` 数据库和独立的 `event_hub` 角色。
 - 服务监听端口 8005。
 - 配置优先级为进程环境变量，然后 `.env.local`，然后 `.env`，然后内置默认值。
 - 身份以 `x-external-user-id` 到达。没有 bearer token，也没有 admin API key，因为没有管理员角色。

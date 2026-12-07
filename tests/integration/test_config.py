@@ -20,7 +20,6 @@ import pytest
 pytestmark = pytest.mark.integration
 
 PROJECT = Path(__file__).resolve().parents[2]
-REPOSITORY = PROJECT.parent
 
 
 def read(relative: str) -> str:
@@ -101,11 +100,19 @@ def test_the_makefile_exposes_the_routine_targets() -> None:
         assert target in targets, f"the Makefile has no {target} target"
 
 
-def test_the_port_is_registered_in_the_shared_table() -> None:
-    """E5: a service that is not in the port table collides with the next one."""
-    ports = (REPOSITORY / "ports.md").read_text(encoding="utf-8")
+def test_the_port_is_documented_in_the_project() -> None:
+    """E5: a port nobody wrote down collides with the next service on the host.
 
-    assert re.search(r"event_hub:\s*8005", ports), "port 8005 is not registered"
+    The check reads this project's own environment-variable document rather than a
+    table in a parent repository. The project is a standalone repository, so a
+    parent table does not exist and a test that reached for one would fail for a
+    reason unrelated to the port.
+    """
+    variables = read("docs/Environment_Variables.md")
+
+    assert re.search(r"`EVENT_HUB_PORT`.*`8005`", variables), (
+        "port 8005 is not documented"
+    )
 
 
 def test_migrations_are_embedded_rather_than_read_from_disk() -> None:

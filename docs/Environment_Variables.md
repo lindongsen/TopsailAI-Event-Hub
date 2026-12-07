@@ -31,7 +31,7 @@ Empty environment values are treated as unset. Invalid integer or boolean text f
 |---|---|---|---|
 | `EVENT_HUB_PORT` | No | `8005` | HTTP listener port. Valid range is `0` through `65535`. |
 | `EVENT_HUB_HOST` | No | Empty | HTTP bind address. An empty value binds all interfaces. |
-| `EVENT_HUB_DATABASE_DSN` | Yes | `host=127.0.0.1 port=5432 user=data_hub dbname=data_hub_event_hub sslmode=disable` | PostgreSQL connection string. The database name is replaced with the fixed constant `data_hub_event_hub` during bootstrap, so the `dbname` in this DSN is not authoritative. Every other connection setting, including `sslmode`, is preserved. In key/value form, omit an empty password or use `password=''`; never place a space immediately after `password=` before another parameter. |
+| `EVENT_HUB_DATABASE_DSN` | Yes | `host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable` | PostgreSQL connection string. The database name is replaced with the fixed constant `event_hub` during bootstrap, so the `dbname` in this DSN is not authoritative. Every other connection setting, including `sslmode`, is preserved. In key/value form, omit an empty password or use `password=''`; never place a space immediately after `password=` before another parameter. |
 | `EVENT_HUB_SHUTDOWN_TIMEOUT_SECONDS` | No | `10` | Grace period for in-flight requests during shutdown. Must be positive. |
 
 ## Audit behaviour

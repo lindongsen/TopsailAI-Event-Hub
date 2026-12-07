@@ -17,7 +17,7 @@ func testDSN() string {
 	if v := os.Getenv("EVENT_HUB_TEST_DATABASE_DSN"); v != "" {
 		return v
 	}
-	return "host=127.0.0.1 port=5432 user=data_hub dbname=data_hub_event_hub sslmode=disable"
+	return "host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable"
 }
 
 // requireDatabase skips a test when PostgreSQL is unreachable, so the unit suite

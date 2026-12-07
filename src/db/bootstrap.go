@@ -14,7 +14,7 @@ import (
 
 const (
 	// DatabaseName is the application-owned PostgreSQL database.
-	DatabaseName = "data_hub_event_hub"
+	DatabaseName = "event_hub"
 	// maintenanceDatabase is the always-present database used to create ours.
 	maintenanceDatabase = "postgres"
 )

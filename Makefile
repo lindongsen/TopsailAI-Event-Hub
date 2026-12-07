@@ -1,8 +1,9 @@
 # The Python suites need psycopg and pytest-bdd, which are declared in
-# tests/requirements.txt. The interpreter is a variable rather than a hardcoded
-# path so a machine that keeps its test dependencies in a virtual environment can
-# run the same target: `make test-bdd PYTHON=/path/to/venv/bin/python`.
-PYTHON ?= python3
+# tests/requirements.txt. The interpreter defaults to the repository's own
+# virtual environment when one exists, so the suites never reach outside this
+# checkout for their dependencies. Override it explicitly when needed:
+# `make test-bdd PYTHON=/path/to/venv/bin/python`.
+PYTHON ?= $(if $(wildcard $(CURDIR)/.venv/bin/python),$(CURDIR)/.venv/bin/python,python3)
 
 .PHONY: build test test-coverage test-integration test-bdd lint run clean
 
