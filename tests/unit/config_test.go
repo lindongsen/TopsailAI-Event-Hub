@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"event_hub/src/config"
+	"event_hub/src/db"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +16,7 @@ import (
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
-		"EVENT_HUB_PORT", "EVENT_HUB_HOST", "EVENT_HUB_DATABASE_DSN",
+		"EVENT_HUB_PORT", "EVENT_HUB_HOST", "EVENT_HUB_DATABASE_DRIVER", "EVENT_HUB_DATABASE_DSN",
 		"EVENT_HUB_AUDIT_WRITE_FAIL_CLOSED", "EVENT_HUB_DEFAULT_LIST_LIMIT",
 		"EVENT_HUB_MAX_LIST_LIMIT", "EVENT_HUB_SHUTDOWN_TIMEOUT_SECONDS",
 		"EVENT_HUB_DELIVERY_MAX_ATTEMPTS", "EVENT_HUB_DELIVERY_BACKOFF_BASE_MS",
@@ -110,6 +111,7 @@ func TestValidateRejectsBadValues(t *testing.T) {
 		{"port out of range", func(c *config.Config) { c.Port = 70000 }},
 		{"negative port", func(c *config.Config) { c.Port = -1 }},
 		{"empty dsn", func(c *config.Config) { c.DatabaseDSN = "   " }},
+		{"unknown driver", func(c *config.Config) { c.DatabaseDriver = "mysql" }},
 		{"zero default limit", func(c *config.Config) { c.DefaultListLimit = 0 }},
 		{"zero max limit", func(c *config.Config) { c.MaxListLimit = 0 }},
 		{"default exceeds max", func(c *config.Config) { c.DefaultListLimit = 200; c.MaxListLimit = 100 }},
@@ -149,6 +151,49 @@ func TestGetHelpersFallBackOnInvalidInput(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 8005, cfg.Port, "invalid integer must fall back to the default")
 	assert.True(t, cfg.AuditWriteFailClosed, "invalid boolean must fall back to the default")
+}
+
+// TestDatabaseDriverDefaultsToPostgres proves an existing deployment keeps
+// working without a configuration change, because PostgreSQL stays the default.
+func TestDatabaseDriverDefaultsToPostgres(t *testing.T) {
+	clearConfigEnv(t)
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, "postgres", cfg.DatabaseDriver)
+
+	dialect, err := cfg.Dialect()
+	require.NoError(t, err)
+	assert.Equal(t, db.DialectPostgres, dialect)
+}
+
+// TestDatabaseDriverSelectsSQLite proves the embedded engine can be selected from
+// the environment and resolves to the SQLite dialect.
+func TestDatabaseDriverSelectsSQLite(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("EVENT_HUB_DATABASE_DRIVER", "sqlite")
+	t.Setenv("EVENT_HUB_DATABASE_DSN", "/tmp/event_hub.db")
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+
+	dialect, err := cfg.Dialect()
+	require.NoError(t, err)
+	assert.Equal(t, db.DialectSQLite, dialect)
+}
+
+// TestDatabaseDriverIsCaseInsensitive proves an operator writing "SQLite" is not
+// punished for capitalisation.
+func TestDatabaseDriverIsCaseInsensitive(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("EVENT_HUB_DATABASE_DRIVER", "SQLite")
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+
+	dialect, err := cfg.Dialect()
+	require.NoError(t, err)
+	assert.Equal(t, db.DialectSQLite, dialect)
 }
 
 // TestRedactFieldsDefaultsToEmpty proves the built-in redaction list is not

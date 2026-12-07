@@ -65,11 +65,11 @@ func (r *EventRepository) Insert(ctx context.Context, event *models.Event) (bool
 	// unconditionally: every early return leaves no partial write behind.
 	defer func() { _ = tx.Rollback() }()
 
-	const insertEvent = `
+	insertEvent := `
 		INSERT INTO events (
 			id, cloud_event_id, source, type, intake_path, signal_rule_id,
 			subject, data, create_at_ms, update_at_ms
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		) VALUES (` + placeholders(1, 10) + `)
 		ON CONFLICT (id) DO NOTHING`
 
 	result, err := tx.ExecContext(ctx, insertEvent,
@@ -113,9 +113,9 @@ func insertLabels(ctx context.Context, tx *sql.Tx, event *models.Event) error {
 		return nil
 	}
 
-	const insertLabel = `
+	insertLabel := `
 		INSERT INTO event_labels (event_id, label_key, label_value, create_at_ms)
-		VALUES ($1, $2, $3, $4)`
+		VALUES (` + placeholders(1, 4) + `)`
 
 	for _, label := range event.Labels {
 		if _, err := tx.ExecContext(ctx, insertLabel,
@@ -153,11 +153,11 @@ func (r *EventRepository) GetByID(ctx context.Context, id string) (*models.Event
 		return nil, err
 	}
 
-	const query = `
+	query := `
 		SELECT id, cloud_event_id, source, type, intake_path, signal_rule_id,
 		       subject, data, create_at_ms, update_at_ms
 		FROM events
-		WHERE id = $1`
+		WHERE id = ` + placeholder(1)
 
 	var event models.Event
 	err := r.conn.QueryRowContext(ctx, query, id).Scan(
@@ -192,19 +192,28 @@ func labelsOf(grouped map[string][]models.Label, eventID string) []models.Label 
 //
 // One query for the whole page keeps a list of N events from issuing N extra
 // round trips, which would turn a page read into an N+1 pattern.
+//
+// The identifier set is expanded into an `IN (...)` list rather than bound as one
+// array parameter. PostgreSQL's `= ANY($1)` has no SQLite equivalent, and an
+// expanded list is accepted by both engines, so one statement serves both.
 func (r *EventRepository) labelsFor(ctx context.Context, eventIDs []string) (map[string][]models.Label, error) {
 	grouped := make(map[string][]models.Label, len(eventIDs))
 	if len(eventIDs) == 0 {
 		return grouped, nil
 	}
 
-	const query = `
+	query := `
 		SELECT event_id, label_key, label_value
 		FROM event_labels
-		WHERE event_id = ANY($1)
+		WHERE event_id IN (` + placeholders(1, len(eventIDs)) + `)
 		ORDER BY event_id ASC, label_key ASC`
 
-	rows, err := r.conn.QueryContext(ctx, query, eventIDs)
+	args := make([]any, 0, len(eventIDs))
+	for _, id := range eventIDs {
+		args = append(args, id)
+	}
+
+	rows, err := r.conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list event labels: %w", err)
 	}
@@ -253,7 +262,7 @@ func (r *EventRepository) List(ctx context.Context, filter models.ListFilter) ([
 		       subject, data, create_at_ms, update_at_ms
 		FROM events` + where + `
 		ORDER BY create_at_ms DESC, id ASC
-		LIMIT $` + placeholder(len(args)+1) + ` OFFSET $` + placeholder(len(args)+2)
+		LIMIT ` + placeholder(len(args)+1) + ` OFFSET ` + placeholder(len(args)+2)
 
 	listArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
 
@@ -302,15 +311,15 @@ func buildConditions(filter models.ListFilter) ([]string, []any) {
 
 	if filter.Type != "" {
 		args = append(args, filter.Type)
-		conditions = append(conditions, "type = $"+placeholder(len(args)))
+		conditions = append(conditions, "type = "+placeholder(len(args)))
 	}
 	if filter.Source != "" {
 		args = append(args, filter.Source)
-		conditions = append(conditions, "source = $"+placeholder(len(args)))
+		conditions = append(conditions, "source = "+placeholder(len(args)))
 	}
 	if filter.IntakePath != "" {
 		args = append(args, filter.IntakePath)
-		conditions = append(conditions, "intake_path = $"+placeholder(len(args)))
+		conditions = append(conditions, "intake_path = "+placeholder(len(args)))
 	}
 	// Each requested label becomes its own EXISTS clause, so several labels are
 	// combined with AND: an event must carry every one of them. A join would
@@ -319,21 +328,16 @@ func buildConditions(filter models.ListFilter) ([]string, []any) {
 		args = append(args, label.Key, label.Value)
 		conditions = append(conditions, "EXISTS (SELECT 1 FROM event_labels el"+
 			" WHERE el.event_id = events.id"+
-			" AND el.label_key = $"+placeholder(len(args)-1)+
-			" AND el.label_value = $"+placeholder(len(args))+")")
+			" AND el.label_key = "+placeholder(len(args)-1)+
+			" AND el.label_value = "+placeholder(len(args))+")")
 	}
 	if filter.StartMs > 0 {
 		args = append(args, filter.StartMs)
-		conditions = append(conditions, "create_at_ms >= $"+placeholder(len(args)))
+		conditions = append(conditions, "create_at_ms >= "+placeholder(len(args)))
 	}
 	if filter.EndMs > 0 {
 		args = append(args, filter.EndMs)
-		conditions = append(conditions, "create_at_ms <= $"+placeholder(len(args)))
+		conditions = append(conditions, "create_at_ms <= "+placeholder(len(args)))
 	}
 	return conditions, args
-}
-
-// placeholder renders a PostgreSQL positional parameter reference.
-func placeholder(position int) string {
-	return fmt.Sprintf("%d", position)
 }

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -19,39 +21,102 @@ const (
 	maintenanceDatabase = "postgres"
 )
 
-// Bootstrap ensures the application database exists and applies embedded migrations.
-// It is idempotent: an existing database is reused, and applied migrations are skipped.
-func Bootstrap(ctx context.Context, dsn string) error {
+// Bootstrap prepares the database, opens the connection pool, and applies the
+// embedded migrations. It is idempotent: an existing database is reused, and
+// applied migrations are skipped.
+//
+// The returned pool is the one the service must use. Migrations are applied on
+// that same pool rather than on a throwaway connection, because an in-memory
+// SQLite database exists only as long as a connection to it is open: migrating
+// on a separate connection and then opening a second pool would hand the service
+// an empty database with no schema.
+//
+// The two engines need different preparation. PostgreSQL requires connecting to a
+// maintenance database to create the application database. SQLite creates the file
+// on first connect, so the only preparation is making sure its directory exists;
+// creating a database is not a step that can fail for lack of privilege.
+func Bootstrap(ctx context.Context, dialect Dialect, dsn string) (*DB, error) {
+	targetDSN := dsn
+	if dialect.IsSQLite() {
+		if err := prepareSQLiteDirectory(dsn); err != nil {
+			return nil, err
+		}
+	} else {
+		// PostgreSQL bootstrap rewrites the database name to the fixed constant,
+		// so the pool must be opened on the rewritten DSN. Opening the caller's
+		// original DSN would connect to a database bootstrap never prepared.
+		rewritten, err := preparePostgres(ctx, dsn)
+		if err != nil {
+			return nil, err
+		}
+		targetDSN = rewritten
+	}
+
+	conn, err := Open(ctx, dialect, targetDSN)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := migrateOn(ctx, conn.Conn(), dialect); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// prepareSQLiteDirectory creates the parent directory of a file-backed database.
+//
+// The directory is created because SQLite reports a bare "unable to open database
+// file" when it is missing, which does not say which directory is absent. An
+// in-memory database has no directory and needs no preparation.
+func prepareSQLiteDirectory(dsn string) error {
+	path := sqliteFilePath(dsn)
+	if path == "" {
+		return nil
+	}
+	dir := filepath.Dir(path)
+	if dir == "" || dir == "." {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create sqlite directory %s: %w", dir, err)
+	}
+	return nil
+}
+
+// preparePostgres creates the fixed application database when it is absent and
+// returns the DSN that points at it.
+func preparePostgres(ctx context.Context, dsn string) (string, error) {
 	maintenanceDSN, targetDSN, err := BootstrapDSNs(dsn)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	maintenance, err := sql.Open("pgx", maintenanceDSN)
 	if err != nil {
-		return fmt.Errorf("open maintenance database: %w", err)
+		return "", fmt.Errorf("open maintenance database: %w", err)
 	}
 	defer maintenance.Close()
 
 	if err := maintenance.PingContext(ctx); err != nil {
-		return fmt.Errorf("connect to maintenance database: %w", err)
+		return "", fmt.Errorf("connect to maintenance database: %w", err)
 	}
 
 	exists, err := databaseExists(ctx, maintenance, DatabaseName)
 	if err != nil {
-		return fmt.Errorf("detect target database: %w", err)
+		return "", fmt.Errorf("detect target database: %w", err)
 	}
 	if exists {
 		Info("target database already exists", map[string]any{"database": DatabaseName})
 	} else if err := createDatabase(ctx, maintenance, DatabaseName); err != nil {
 		// A missing CREATE privilege is recoverable only if a DBA pre-created the
 		// database; report the failure instead of pretending bootstrap succeeded.
-		return fmt.Errorf("create database %s: %w", DatabaseName, err)
+		return "", fmt.Errorf("create database %s: %w", DatabaseName, err)
 	} else {
 		Info("target database created", map[string]any{"database": DatabaseName})
 	}
 
-	return Migrate(ctx, targetDSN)
+	return targetDSN, nil
 }
 
 // BootstrapDSNs derives the maintenance and fixed application database DSNs.
@@ -59,6 +124,9 @@ func Bootstrap(ctx context.Context, dsn string) error {
 // The database name is replaced with a constant, but every connection setting
 // from the caller's DSN is preserved. Dropping a setting such as sslmode would
 // silently change how the service connects, so the rewrite must be lossless.
+//
+// This function is PostgreSQL-specific by nature: SQLite has no maintenance
+// database and no database name to rewrite.
 func BootstrapDSNs(dsn string) (string, string, error) {
 	trimmed := strings.TrimSpace(dsn)
 	parsed, err := pgx.ParseConfig(trimmed)

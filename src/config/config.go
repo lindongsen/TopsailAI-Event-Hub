@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+
+	"event_hub/src/db"
 )
 
 // Config holds all runtime configuration for the event_hub service.
@@ -15,9 +17,15 @@ type Config struct {
 	Port int    `env:"EVENT_HUB_PORT" default:"8005"`
 	Host string `env:"EVENT_HUB_HOST" default:""`
 
-	// DatabaseDSN points at the PostgreSQL instance. The database name
-	// is fixed by the bootstrap step, so the DSN only supplies connection
-	// settings and credentials.
+	// DatabaseDriver selects the SQL engine. Supported values are "postgres"
+	// and "sqlite". PostgreSQL is the default so an existing deployment keeps
+	// working without a configuration change.
+	DatabaseDriver string `env:"EVENT_HUB_DATABASE_DRIVER" default:"postgres"`
+
+	// DatabaseDSN points at the database. For PostgreSQL the database name is
+	// fixed by the bootstrap step, so the DSN only supplies connection settings
+	// and credentials. For SQLite it is a file path or a file: URI, and the
+	// pragmas the service needs are appended automatically.
 	DatabaseDSN string `env:"EVENT_HUB_DATABASE_DSN" default:"host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable"`
 
 	// AuditWriteFailClosed selects the behaviour when an audit record cannot be
@@ -68,6 +76,7 @@ func DefaultConfig() *Config {
 	return &Config{
 		Port:                   8005,
 		Host:                   "",
+		DatabaseDriver:         "postgres",
 		DatabaseDSN:            "host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable",
 		AuditWriteFailClosed:   true,
 		DefaultListLimit:       20,
@@ -142,6 +151,7 @@ func (c *Config) DotEnvFiles() []string {
 func applyEnv(cfg *Config) error {
 	cfg.Port = getInt("EVENT_HUB_PORT", cfg.Port)
 	cfg.Host = getString("EVENT_HUB_HOST", cfg.Host)
+	cfg.DatabaseDriver = getString("EVENT_HUB_DATABASE_DRIVER", cfg.DatabaseDriver)
 	cfg.DatabaseDSN = getString("EVENT_HUB_DATABASE_DSN", cfg.DatabaseDSN)
 	cfg.AuditWriteFailClosed = getBool("EVENT_HUB_AUDIT_WRITE_FAIL_CLOSED", cfg.AuditWriteFailClosed)
 	cfg.DefaultListLimit = getInt("EVENT_HUB_DEFAULT_LIST_LIMIT", cfg.DefaultListLimit)
@@ -169,6 +179,13 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.DatabaseDSN) == "" {
 		return fmt.Errorf("EVENT_HUB_DATABASE_DSN is required")
+	}
+	// The driver name is validated here rather than at first query so a typo
+	// refuses to start instead of surfacing as a confusing connection error.
+	switch strings.ToLower(strings.TrimSpace(c.DatabaseDriver)) {
+	case "", "postgres", "sqlite":
+	default:
+		return fmt.Errorf("EVENT_HUB_DATABASE_DRIVER must be 'postgres' or 'sqlite', got %q", c.DatabaseDriver)
 	}
 	if c.DefaultListLimit <= 0 {
 		return fmt.Errorf("EVENT_HUB_DEFAULT_LIST_LIMIT must be positive")
@@ -209,6 +226,15 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("log rotation bounds must be positive")
 	}
 	return nil
+}
+
+// Dialect resolves the configured driver name into the database dialect.
+//
+// Validate has already rejected an unsupported value, so a failure here can only
+// mean the configuration was mutated after validation; it is still reported
+// rather than silently defaulting.
+func (c *Config) Dialect() (db.Dialect, error) {
+	return db.ParseDialect(c.DatabaseDriver)
 }
 
 // Addr returns the listen address for the HTTP server.

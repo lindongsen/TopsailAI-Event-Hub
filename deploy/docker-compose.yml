@@ -4,6 +4,10 @@
 # this repository does not orchestrate: it is a separate compose project, so
 # depends_on cannot cross compose files and is deliberately not used here.
 #
+# A SQLite deployment (EVENT_HUB_DATABASE_DRIVER=sqlite) needs no external
+# middleware at all: the database is a file, so steps 1 and 2 below are skipped
+# and the file must live on a mounted volume to survive container replacement.
+#
 #   event_hub : host ${EVENT_HUB_HOST_PORT} -> container 8005
 #
 # Start order (operational rule, because depends_on cannot cross compose files):

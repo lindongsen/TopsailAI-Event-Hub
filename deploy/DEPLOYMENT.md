@@ -1,10 +1,15 @@
 # event_hub deployment
 
 This document describes how to build, configure, and run the event_hub service as
-a container. It covers one topology: one container, one shared PostgreSQL. The
-service is stateless apart from the database, so scaling out means running more
+a container. It covers the default topology: one container, one shared PostgreSQL.
+The service is stateless apart from the database, so scaling out means running more
 containers behind a load balancer, with one caveat about the delivery worker
 described under "Scaling".
+
+The service also supports SQLite, selected by `EVENT_HUB_DATABASE_DRIVER=sqlite`.
+That mode is for a development checkout and a single-node install, and it is
+described under "Running without PostgreSQL". It is not a substitute for PostgreSQL
+when several containers share one database.
 
 `docs/Environment_Variables.md` is the authority on every configuration key. This
 document explains the deployment decisions and never restates the key table.
@@ -22,7 +27,7 @@ never copied, so `.env`, `.env.local`, and `deploy/*.secrets.env` cannot reach a
 image layer regardless of what the root `.dockerignore` says.
 
 The container runs as uid/gid 1000, not root. The service writes no file by
-default: logs go to stdout and every record lives in PostgreSQL. Only
+default: logs go to stdout and every record lives in the database. Only
 `EVENT_HUB_LOG_OUTPUT=file` needs a writable path, and an operator who selects that
 mode must mount one.
 
@@ -48,10 +53,11 @@ cp deploy/event_hub.secrets.env.example deploy/event_hub.secrets.env
 chmod 600 deploy/event_hub.secrets.env
 ```
 
-`EVENT_HUB_DATABASE_DSN` is the only required key. The database name inside it is
-replaced with the fixed constant `event_hub` during startup, so the
-`dbname` in the DSN is not authoritative; every other setting, including
-`sslmode`, is preserved.
+`EVENT_HUB_DATABASE_DSN` is the only required key. `EVENT_HUB_DATABASE_DRIVER`
+selects the engine and defaults to `postgres`, so a PostgreSQL deployment needs no
+change. For PostgreSQL, the database name inside the DSN is replaced with the fixed
+constant `event_hub` during startup, so the `dbname` in the DSN is not authoritative;
+every other setting, including `sslmode`, is preserved.
 
 In key/value DSN form, omit an empty password or write `password=''`. Never leave a
 space immediately after `password=` before another parameter: the driver then reads
@@ -61,6 +67,38 @@ against the wrong database while reporting success.
 
 The compose file declares `env_file` as `required: true`, so a missing secrets file
 fails fast with a clear message instead of starting with an empty DSN.
+
+## Running without PostgreSQL
+
+Setting `EVENT_HUB_DATABASE_DRIVER=sqlite` removes the PostgreSQL dependency. The
+DSN becomes a file path, a `file:` URI, or `:memory:`:
+
+```dotenv
+EVENT_HUB_DATABASE_DRIVER=sqlite
+EVENT_HUB_DATABASE_DSN=/var/lib/event_hub/event_hub.db
+```
+
+Bootstrap creates the parent directory when it is absent and the file is created on
+first connect, so there is no database to pre-create and no maintenance connection.
+The service appends `_pragma=foreign_keys(1)`, `_pragma=busy_timeout(5000)`,
+`_pragma=journal_mode(WAL)`, and `_txlock=immediate`; a DSN that already sets
+`_pragma=` or `_txlock=` keeps the caller's settings.
+
+`:memory:` is accepted by the service: bootstrap applies the migrations on the
+connection pool the service keeps, so the schema lives as long as the process does.
+It is not a deployment option, though. The data disappears when the process exits,
+and the standalone `Migrate` entry point rejects an in-memory DSN outright, because
+it opens and closes its own connection and would leave an empty database behind.
+Use a file-backed DSN for anything that must survive a restart.
+
+Two consequences matter for a container. First, the database is a file, so it must
+live on a mounted volume; a container-local file is lost when the container is
+replaced. Second, the pool is one connection and the delivery claim omits
+`FOR UPDATE SKIP LOCKED`, because SQLite has a single writer. That is correct for one
+container and wrong for several: do not scale a SQLite deployment horizontally.
+
+The image needs no extra package for this mode. The SQLite driver is pure Go, so the
+static binary built with `CGO_ENABLED=0` already contains it.
 
 ## Start
 
@@ -133,8 +171,10 @@ dependency on a metrics registry.
 
 ## Scaling
 
-The service is stateless apart from PostgreSQL, so more containers behind a load
-balancer increase intake capacity without coordination.
+The service is stateless apart from the database, so more containers behind a load
+balancer increase intake capacity without coordination. This applies to a PostgreSQL
+deployment; a SQLite deployment is single-container by design, because the file has
+one writer and the claim query relies on that instead of row locking.
 
 The delivery worker is the exception. Each container runs one worker that claims
 pending deliveries from the shared table, so two containers do not duplicate a
@@ -166,4 +206,4 @@ deployment that needs administrative access to the database uses the database's 
 credentials, not an API role.
 
 There is no separate worker deployment, no leader election, and no message broker.
-The service reads and writes PostgreSQL directly, and the delivery queue is a table.
+The service reads and writes its database directly, and the delivery queue is a table.

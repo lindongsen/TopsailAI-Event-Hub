@@ -30,7 +30,7 @@ This document is the single source of truth for the `event_hub` MVP acceptance i
 
 ## Acceptance principles
 
-**Falsifiable.** Every criterion maps to one executable command and one explicit expectation. Writing "the system is stable and reliable" says nothing; writing "when PostgreSQL is unavailable, `POST /v1/events` returns 503 rather than 200" is a criterion.
+**Falsifiable.** Every criterion maps to one executable command and one explicit expectation. Writing "the system is stable and reliable" says nothing; writing "when the configured database is unavailable, `POST /v1/events` returns 503 rather than 200" is a criterion.
 
 **Bounded.** This document contains a section on what is explicitly not built. Without stating what is out of scope, the MVP grows without limit. **"Nothing that should not have been built was built" is itself an acceptance item.**
 
@@ -63,7 +63,7 @@ The two paths meet at the label rules: whichever entry point an event came from,
 
 | ID | Decision | Conclusion | Impact |
 |---|---|---|---|
-| D-1 | Behaviour when an audit write fails | **fail-closed by default, configurable**. Business operations are rejected by default, and configuration may switch to allowing them while logging a degraded-mode entry | security first; business is affected during a PostgreSQL fault, and that cost is accepted deliberately |
+| D-1 | Behaviour when an audit write fails | **fail-closed by default, configurable**. Business operations are rejected by default, and configuration may switch to allowing them while logging a degraded-mode entry | security first; business is affected during a database fault, and that cost is accepted deliberately |
 | D-2 | MVP action kind | **webhook only**. Email is deferred to the next version | a webhook can be verified for real locally; email depends on SMTP, which cannot be run here, and a mock is not valid evidence |
 | D-3 | Service name and port | **`event_hub` / `8005`** | 8003, 8004, 8098, and 5432 are already taken |
 | D-4 | Tenant model | **single tenant for the MVP, and identity is not persisted**. `external_id` is reserved at the API layer only, as the extension point for a future external account and permission system | avoids MVP complexity; the cost is that introducing isolation later needs one schema change, and that cost is accepted explicitly |
@@ -184,9 +184,9 @@ Label query must actually be usable, not merely "labels are stored". The specifi
 | ID | Criterion | How to verify | Expected |
 |---|---|---|---|
 | B1 | A webhook delivery that meets 5xx retries with backoff, is marked `dead` past the limit, and never loses the event itself | the receiver returns 500 every time | the attempt count matches the configuration, the final status is `dead`, and the event is still queryable |
-| B2 | When PostgreSQL is unavailable the intake endpoint returns 503 and never 200 | stop PostgreSQL, then submit an event | 503, and no "success" response |
+| B2 | When the configured database is unavailable the intake endpoint returns 503 and never 200 | stop the database (stop PostgreSQL, or point the SQLite DSN at an unwritable path), then submit an event | 503, and no "success" response |
 | B3 | A stored event cannot be modified, and only status changes may be appended | inspect the endpoint set and the status change records | no endpoint modifies event content; a status change produces a separate record |
-| B4 | Audit write failure behaves per D-1: fail-closed by default, configurable to allow | submit under both configurations while PostgreSQL is unavailable | fail-closed returns 503; allow mode returns success and logs a degraded-mode entry |
+| B4 | Audit write failure behaves per D-1: fail-closed by default, configurable to allow | submit under both configurations while the configured database is unavailable | fail-closed returns 503; allow mode returns success and logs a degraded-mode entry |
 
 ### Group C: security
 

@@ -1,8 +1,10 @@
 """Shared fixtures for the event_hub integration suite.
 
-The suite talks to a real service over HTTP and to a real PostgreSQL, because the
+The suite talks to a real service over HTTP and to a real database, because the
 behaviour under test is the collaboration between them. A mocked store would prove
-nothing about the transaction boundary that the contract requires.
+nothing about the transaction boundary that the contract requires. The database is
+whichever engine ``EVENT_HUB_TEST_DATABASE_DRIVER`` selects: PostgreSQL by default,
+or SQLite for a single-node run.
 
 The service is reused when one is already listening, and started only when none is.
 That keeps a developer's running instance usable while still letting a clean

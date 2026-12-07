@@ -30,16 +30,16 @@ var deliveryIDSequence atomic.Int64
 // leave the rows behind.
 func newDeliveryRepository(t *testing.T) (*repositories.DeliveryRepository, *sql.DB) {
 	t.Helper()
-	dsn := requireDatabase(t)
+	dialect, dsn := requireDatabase(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	conn, err := db.Open(ctx, dsn)
+	conn, err := db.Open(ctx, dialect, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 
-	return repositories.NewDeliveryRepository(conn.Conn()), conn.Conn()
+	return repositories.NewDeliveryRepository(conn.Conn(), dialect), conn.Conn()
 }
 
 // uniqueDeliveryID returns an identifier that cannot collide with another test or
@@ -91,7 +91,7 @@ func seedEventWithDeliveries(t *testing.T, conn *sql.DB, deliveries ...*models.D
 // TestDeliveryRepositoryRejectsNilConnection proves a repository built without a
 // pool reports the problem instead of panicking.
 func TestDeliveryRepositoryRejectsNilConnection(t *testing.T) {
-	repo := repositories.NewDeliveryRepository(nil)
+	repo := repositories.NewDeliveryRepository(nil, db.DialectPostgres)
 
 	_, err := repo.ClaimPending(context.Background(), 10, 5, time.Now().UTC().UnixMilli())
 	require.Error(t, err)

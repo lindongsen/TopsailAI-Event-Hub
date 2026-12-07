@@ -87,17 +87,36 @@ event_hub/
   deploy/               # container build, compose, and deployment guide
 ```
 
+## Storage
+
+The service supports two SQL engines behind one repository layer, selected by
+`EVENT_HUB_DATABASE_DRIVER`:
+
+| Driver | Use | Notes |
+|---|---|---|
+| `postgres` (default) | Shared deployment | Bootstrap creates the `event_hub` database when absent. Several workers claim deliveries in parallel with `FOR UPDATE SKIP LOCKED`. |
+| `sqlite` | Development checkout, single-node install | No server to run. The file is created on first connect and its directory is created when absent. One connection serializes writers, so the claim query omits row locking. |
+
+Both engines run the same statements. The repository layer is written in the SQL
+subset they share, and the two constructs that are not portable are handled
+explicitly: PostgreSQL array binding (`= ANY($1)`) is replaced by an expanded
+`IN (...)` list, and `FOR UPDATE SKIP LOCKED` is appended only for PostgreSQL. The
+schema is one embedded migration, edited in place, because the project is unreleased
+and has no deployed database to upgrade.
+
 ## Deploy
 
 `deploy/DEPLOYMENT.md` explains how to build the image, configure it, and start it
-against the shared PostgreSQL. `deploy/event_hub.secrets.env.example` is the
-configuration template; the real secrets file is gitignored.
+against PostgreSQL, which is the default engine. `deploy/event_hub.secrets.env.example`
+is the configuration template; the real secrets file is gitignored. A single-node
+install can set `EVENT_HUB_DATABASE_DRIVER=sqlite` and point
+`EVENT_HUB_DATABASE_DSN` at a file instead.
 
 ## Status
 
 Implemented. The service exposes 28 business endpoints plus `/metrics`, stores nine
 tables created by one embedded migration, and is covered by unit tests at 86.1
-percent, 94 passing integration tests, and 16 passing BDD scenarios. The acceptance
-criteria in `docs/Acceptance_Criteria.md` are the authority on what is built; three
-items there remain manual checks because each needs a PostgreSQL instance the test
-run owns.
+percent, 94 passing integration tests, and 16 passing BDD scenarios. The integration
+and BDD suites pass against both PostgreSQL and SQLite. The acceptance criteria in
+`docs/Acceptance_Criteria.md` are the authority on what is built; three items there
+remain manual checks because each needs a database instance the test run owns.

@@ -33,12 +33,12 @@ var eventIDSequence atomic.Int64
 // removed through the API. Cleanup therefore uses the raw pool directly.
 func newEventRepository(t *testing.T) (*repositories.EventRepository, *sql.DB) {
 	t.Helper()
-	dsn := requireDatabase(t)
+	dialect, dsn := requireDatabase(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	conn, err := db.Open(ctx, dsn)
+	conn, err := db.Open(ctx, dialect, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 

@@ -23,7 +23,7 @@ producer (app / log pipeline)
         +--> signal rule evaluation (signals only)
         |
         v
-  label rule evaluation  --->  event store (PostgreSQL)
+  label rule evaluation  --->  event store (PostgreSQL or SQLite)
         |                            |
         v                            v
   action rule evaluation         query boundary
@@ -50,9 +50,9 @@ producer (app / log pipeline)
 
 ### S-02 Intake to event store
 
-- **Sides:** intake service, PostgreSQL.
+- **Sides:** intake service, the SQL engine selected by `EVENT_HUB_DATABASE_DRIVER` (PostgreSQL by default, SQLite for a single-node install).
 - **Direction:** outbound write.
-- **Transport:** SQL over the shared PostgreSQL instance.
+- **Transport:** SQL over the configured engine. The statements are written in the subset both engines accept, so the seam does not change with the engine; only bootstrap and the delivery claim differ.
 - **Exchanged semantics:** an event record with origin fields (`source`, `type`, `intake_path`, `signal_rule_id`), envelope attributes, payload, evaluated labels, and timestamps. No caller identity is stored.
 - **Error behavior:** governed by the audit-write invariant below.
 - **Ownership:** `event_hub` is the sole writer of its own database. No other service writes these tables.

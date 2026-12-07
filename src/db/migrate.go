@@ -20,18 +20,43 @@ var migrationsFS embed.FS
 // migrationsDir is the directory inside the embedded filesystem.
 const migrationsDir = "migrations"
 
-// Migrate applies every embedded migration that has not been applied yet.
-func Migrate(ctx context.Context, dsn string) error {
-	conn, err := sql.Open("pgx", dsn)
+// Migrate opens its own connection, applies every embedded migration that has not
+// been applied yet, and closes the connection.
+//
+// It is the standalone entry point used by tests and tooling. The service itself
+// goes through Bootstrap, which migrates on the pool it keeps, because an
+// in-memory SQLite database would be destroyed when a throwaway connection closes.
+func Migrate(ctx context.Context, dialect Dialect, dsn string) error {
+	if dialect.IsSQLite() && isSQLiteMemoryDSN(dsn) {
+		// Migrating an in-memory database on a connection that is about to close
+		// would report success while leaving nothing behind. Refusing is honest.
+		return fmt.Errorf("cannot migrate an in-memory sqlite database on a temporary connection: use Bootstrap")
+	}
+
+	conn, err := sql.Open(dialect.DriverName(), dialect.NormalizeDSN(dsn))
 	if err != nil {
 		return fmt.Errorf("open target database: %w", err)
 	}
 	defer conn.Close()
 
+	// SQLite serializes writers, so the migration connection must not compete with
+	// the service pool for the single write lock.
+	if dialect.IsSQLite() {
+		conn.SetMaxOpenConns(1)
+	}
+
 	if err := conn.PingContext(ctx); err != nil {
 		return fmt.Errorf("connect to target database: %w", err)
 	}
 
+	return migrateOn(ctx, conn, dialect)
+}
+
+// migrateOn applies pending migrations using an existing pool.
+//
+// The pool is not closed here: the caller owns it, and for SQLite an in-memory
+// database lives exactly as long as that pool does.
+func migrateOn(ctx context.Context, conn *sql.DB, dialect Dialect) error {
 	files, err := ListMigrations()
 	if err != nil {
 		return err
@@ -60,6 +85,7 @@ func Migrate(ctx context.Context, dsn string) error {
 	}
 
 	Info("database migrations completed", map[string]any{
+		"driver":  dialect.String(),
 		"total":   len(files),
 		"applied": applied,
 	})

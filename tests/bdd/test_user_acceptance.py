@@ -1,7 +1,7 @@
 """Executable BDD scenarios for the event_hub user-visible behaviour.
 
 The scenarios describe what a producer, an operator, and a consumer observe. They
-run against a real service and a real PostgreSQL through the same support layer the
+run against a real service and a real database through the same support layer the
 integration suite uses, because the behaviour under test is the collaboration
 between the two: a mocked store would prove nothing about the transaction boundary
 that makes a stored event always carry its labels.

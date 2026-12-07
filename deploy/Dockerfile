@@ -62,8 +62,10 @@ RUN addgroup -g 1000 -S app && adduser -u 1000 -S -G app app
 COPY --from=builder /out/event_hub /app/event_hub
 
 # The service writes no file by default: logs go to stdout and every record lives
-# in PostgreSQL. EVENT_HUB_LOG_OUTPUT=file is the only mode that needs a writable
-# path, and an operator who selects it must mount one.
+# in the database. EVENT_HUB_LOG_OUTPUT=file is the only mode that needs a writable
+# path, and an operator who selects it must mount one. A SQLite deployment also
+# needs a mounted volume for the database file, because a container-local file is
+# lost when the container is replaced.
 ENV EVENT_HUB_PORT=8005
 ENV EVENT_HUB_LOG_OUTPUT=stdout
 ENV EVENT_HUB_LOG_LEVEL=info

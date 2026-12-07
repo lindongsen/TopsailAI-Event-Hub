@@ -53,18 +53,25 @@ func run() error {
 		"log_level":    cfg.LogLevel,
 	})
 
-	// Bootstrap creates the database when absent and applies embedded migrations.
-	// It runs before the HTTP server so the service never serves a request against
-	// a schema that does not exist yet.
-	bootstrapCtx, cancelBootstrap := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancelBootstrap()
-	if err := db.Bootstrap(bootstrapCtx, cfg.DatabaseDSN); err != nil {
-		return fmt.Errorf("bootstrap database: %w", err)
+	// The dialect is resolved once and passed down, so bootstrap, open, and the
+	// repositories cannot disagree about which engine they are talking to.
+	dialect, err := cfg.Dialect()
+	if err != nil {
+		return fmt.Errorf("resolve database driver: %w", err)
 	}
 
-	conn, err := db.Open(bootstrapCtx, cfg.DatabaseDSN)
+	// Bootstrap prepares the database, opens the pool, and applies embedded
+	// migrations on that same pool. It runs before the HTTP server so the service
+	// never serves a request against a schema that does not exist yet.
+	//
+	// The returned pool is the one the service keeps. Opening a second pool after
+	// migrating would discard an in-memory SQLite database, because such a database
+	// exists only while a connection to it is open.
+	bootstrapCtx, cancelBootstrap := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancelBootstrap()
+	conn, err := db.Bootstrap(bootstrapCtx, dialect, cfg.DatabaseDSN)
 	if err != nil {
-		return fmt.Errorf("open database: %w", err)
+		return fmt.Errorf("bootstrap database: %w", err)
 	}
 	defer func() {
 		if cerr := conn.Close(); cerr != nil {

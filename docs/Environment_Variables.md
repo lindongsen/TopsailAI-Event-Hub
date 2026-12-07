@@ -31,8 +31,33 @@ Empty environment values are treated as unset. Invalid integer or boolean text f
 |---|---|---|---|
 | `EVENT_HUB_PORT` | No | `8005` | HTTP listener port. Valid range is `0` through `65535`. |
 | `EVENT_HUB_HOST` | No | Empty | HTTP bind address. An empty value binds all interfaces. |
-| `EVENT_HUB_DATABASE_DSN` | Yes | `host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable` | PostgreSQL connection string. The database name is replaced with the fixed constant `event_hub` during bootstrap, so the `dbname` in this DSN is not authoritative. Every other connection setting, including `sslmode`, is preserved. In key/value form, omit an empty password or use `password=''`; never place a space immediately after `password=` before another parameter. |
+| `EVENT_HUB_DATABASE_DRIVER` | No | `postgres` | SQL engine to use. Accepted values are exactly `postgres` and `sqlite`, matched case-insensitively; any other value refuses startup rather than failing on the first query. |
+| `EVENT_HUB_DATABASE_DSN` | Yes | `host=127.0.0.1 port=5432 user=event_hub dbname=event_hub sslmode=disable` | Connection target. Its meaning depends on `EVENT_HUB_DATABASE_DRIVER`. **PostgreSQL:** a connection string; the database name is replaced with the fixed constant `event_hub` during bootstrap, so the `dbname` here is not authoritative, and every other setting including `sslmode` is preserved. In key/value form, omit an empty password or use `password=''`; never place a space immediately after `password=` before another parameter. **SQLite:** a file path such as `/var/lib/event_hub/event_hub.db`, or a `file:` URI, or `:memory:`. The parent directory is created when absent. The service appends `_pragma=foreign_keys(1)`, `_pragma=busy_timeout(5000)`, `_pragma=journal_mode(WAL)`, and `_txlock=immediate`; if the DSN already sets `_pragma=` or `_txlock=`, the caller's settings are used unchanged. **`:memory:`** is supported by the service: bootstrap migrates on the connection pool the service keeps, so the schema survives for the process lifetime. It is rejected by the standalone `Migrate` entry point, which opens and closes its own connection and would therefore discard the database, and it is unsuitable for production because all data is lost when the process exits. |
 | `EVENT_HUB_SHUTDOWN_TIMEOUT_SECONDS` | No | `10` | Grace period for in-flight requests during shutdown. Must be positive. |
+
+## Choosing an engine
+
+`EVENT_HUB_DATABASE_DRIVER` selects the engine; the default is PostgreSQL, so an
+existing deployment needs no change. The two engines differ in what bootstrap does
+and in how concurrency is handled, and both differences are automatic:
+
+| Aspect | `postgres` | `sqlite` |
+|---|---|---|
+| Bootstrap | Connects to the `postgres` maintenance database and creates `event_hub` when absent. | Creates the parent directory of the file when absent; the file itself is created on first connect. |
+| Pool | 25 open connections, 5 idle, one-hour lifetime. | One connection, so writers are serialized instead of failing with `SQLITE_BUSY`. |
+| Row locking | `FOR UPDATE SKIP LOCKED` lets several workers claim deliveries in parallel. | The single-writer transaction replaces row locking; the claim query omits the clause. |
+| Pragmas | Not applicable. | `foreign_keys`, `busy_timeout`, `journal_mode(WAL)`, and `_txlock=immediate` are appended to the DSN. |
+
+SQLite is intended for a development checkout and a single-node install. It is not a
+substitute for PostgreSQL where several service instances share one database: the
+single-writer design assumes one process owns the file.
+
+Example SQLite configuration:
+
+```dotenv
+EVENT_HUB_DATABASE_DRIVER=sqlite
+EVENT_HUB_DATABASE_DSN=/var/lib/event_hub/event_hub.db
+```
 
 ## Audit behaviour
 
@@ -83,7 +108,8 @@ The built-in list is `password`, `passwd`, `secret`, `client_secret`, `token`, `
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `EVENT_HUB_TEST_DATABASE_DSN` | No | The default DSN above | Used only by the unit suite to reach a database. It is never read by the service. |
+| `EVENT_HUB_TEST_DATABASE_DRIVER` | No | `EVENT_HUB_DATABASE_DRIVER`, else `postgres` | Used only by the Go unit suite and the Python integration/BDD suites to select the engine they inspect. Accepts `postgres` or `sqlite`. It is never read by the service. |
+| `EVENT_HUB_TEST_DATABASE_DSN` | No | `EVENT_HUB_DATABASE_DSN`, else the default DSN above | Used only by the test suites to reach the database the service uses. It is never read by the service. |
 
 ## Variables this service does not read
 

@@ -1,6 +1,6 @@
 """Reuse the integration suite's service and database fixtures.
 
-The BDD scenarios observe the same real service and real PostgreSQL, so they must
+The BDD scenarios observe the same real service and real database, so they must
 not build a second boundary. The integration conftest is loaded by file path under a
 distinct module name, because pytest already registers this directory's conftest
 under the name "conftest" and a second module with that name is rejected. Loading it

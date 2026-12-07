@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"event_hub/src/db"
 	"event_hub/src/models"
 )
 
@@ -19,12 +20,16 @@ var ErrDeliveryNotFound = errors.New("delivery not found")
 // through an interface so the retry policy can be verified without a live
 // database.
 type DeliveryRepository struct {
-	conn *sql.DB
+	conn    *sql.DB
+	dialect db.Dialect
 }
 
 // NewDeliveryRepository builds a repository over the given pool.
-func NewDeliveryRepository(conn *sql.DB) *DeliveryRepository {
-	return &DeliveryRepository{conn: conn}
+//
+// The dialect is required because the claim query is the one statement whose
+// concurrency control differs between engines.
+func NewDeliveryRepository(conn *sql.DB, dialect db.Dialect) *DeliveryRepository {
+	return &DeliveryRepository{conn: conn, dialect: dialect}
 }
 
 // available reports whether the repository can reach a connection pool.
@@ -46,11 +51,11 @@ func InsertTx(ctx context.Context, tx *sql.Tx, delivery *models.Delivery) error 
 		return fmt.Errorf("insert delivery: no transaction")
 	}
 
-	const query = `
+	query := `
 		INSERT INTO deliveries (
 			id, event_id, action_rule_id, channel_id, status, attempts,
 			last_error, create_at_ms, update_at_ms
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+		) VALUES (` + placeholders(1, 9) + `)`
 
 	if _, err := tx.ExecContext(ctx, query,
 		delivery.ID, delivery.EventID, delivery.ActionRuleID, delivery.ChannelID,
@@ -75,9 +80,12 @@ func InsertTx(ctx context.Context, tx *sql.Tx, delivery *models.Delivery) error 
 // retry immediately, burning the whole attempt budget in a few seconds and
 // turning a short destination outage into a dead action.
 //
-// FOR UPDATE SKIP LOCKED keeps two workers from claiming the same row. Without
-// it, a second worker would block on the first worker's lock and then deliver the
-// same action again after the lock was released.
+// Two workers must not claim the same row. PostgreSQL enforces that with
+// FOR UPDATE SKIP LOCKED: a second worker skips a locked row instead of blocking
+// on it and then delivering the same action again. SQLite has no row locking, so
+// it relies on its single-writer transaction instead: the pool holds one
+// connection and the transaction begins as an immediate (write) transaction, so a
+// second claim cannot read the same rows until the first commits.
 func (r *DeliveryRepository) ClaimPending(ctx context.Context, limit, maxAttempts int, nowMs int64) ([]models.Delivery, error) {
 	if err := r.available(); err != nil {
 		return nil, err
@@ -94,14 +102,17 @@ func (r *DeliveryRepository) ClaimPending(ctx context.Context, limit, maxAttempt
 	// leaves no half-claimed row behind.
 	defer func() { _ = tx.Rollback() }()
 
-	const selectQuery = `
+	selectQuery := `
 		SELECT id, event_id, action_rule_id, channel_id, status, attempts,
 		       last_error, create_at_ms, update_at_ms, next_attempt_at_ms
 		FROM deliveries
 		WHERE status = $1 AND attempts < $2 AND next_attempt_at_ms <= $3
 		ORDER BY create_at_ms ASC, id ASC
-		LIMIT $4
+		LIMIT $4`
+	if !r.dialect.IsSQLite() {
+		selectQuery += `
 		FOR UPDATE SKIP LOCKED`
+	}
 
 	rows, err := tx.QueryContext(ctx, selectQuery,
 		models.DeliveryStatusPending, maxAttempts, nowMs, limit)
@@ -260,15 +271,15 @@ func (r *DeliveryRepository) List(ctx context.Context, filter models.DeliveryFil
 
 	if filter.EventID != "" {
 		args = append(args, filter.EventID)
-		conditions = append(conditions, "event_id = $"+placeholder(len(args)))
+		conditions = append(conditions, "event_id = "+placeholder(len(args)))
 	}
 	if filter.ChannelID != "" {
 		args = append(args, filter.ChannelID)
-		conditions = append(conditions, "channel_id = $"+placeholder(len(args)))
+		conditions = append(conditions, "channel_id = "+placeholder(len(args)))
 	}
 	if filter.Status != "" {
 		args = append(args, filter.Status)
-		conditions = append(conditions, "status = $"+placeholder(len(args)))
+		conditions = append(conditions, "status = "+placeholder(len(args)))
 	}
 
 	where := ""
@@ -288,7 +299,7 @@ func (r *DeliveryRepository) List(ctx context.Context, filter models.DeliveryFil
 		       last_error, create_at_ms, update_at_ms, next_attempt_at_ms
 		FROM deliveries` + where + `
 		ORDER BY create_at_ms DESC, id ASC
-		LIMIT $` + placeholder(len(args)+1) + ` OFFSET $` + placeholder(len(args)+2)
+		LIMIT ` + placeholder(len(args)+1) + ` OFFSET ` + placeholder(len(args)+2)
 
 	listArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
 

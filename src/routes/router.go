@@ -80,7 +80,10 @@ func BuildDependencies(cfg *config.Config, conn *db.DB) (*Dependencies, error) {
 	// The delivery service executes the rows the intake paths wrote. It is
 	// separate from the planner because planning must stay fast while sending
 	// may be slow or fail.
-	deliveryRepo := repositories.NewDeliveryRepository(conn.Conn())
+	// The delivery repository is the only one that needs the dialect: its claim
+	// query uses row locking on PostgreSQL and a single-writer transaction on
+	// SQLite.
+	deliveryRepo := repositories.NewDeliveryRepository(conn.Conn(), conn.Dialect())
 	sender := services.NewWebhookSender(time.Duration(cfg.DeliveryTimeoutSeconds) * time.Second)
 	deliveryService := services.NewDeliveryService(
 		deliveryRepo,

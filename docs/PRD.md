@@ -609,12 +609,13 @@ Alerta 只借鉴了一部分，这一点必须说清楚。调研推荐的是"事
 
 ### 运行时依赖
 
-除设计参考外，服务直接依赖六个开源 Go 库：
+除设计参考外，服务直接依赖七个开源 Go 库：
 
 | 库 | 用途 |
 |---|---|
 | `gin-gonic/gin` | HTTP 路由与中间件 |
 | `jackc/pgx/v5` | PostgreSQL 驱动 |
+| `modernc.org/sqlite` | SQLite 驱动（纯 Go，不依赖 CGO） |
 | `joho/godotenv` | 加载 `.env.local` 与 `.env` |
 | `uber-go/zap` | 结构化日志 |
 | `natefinch/lumberjack` | 日志文件轮转 |
@@ -642,7 +643,7 @@ Alerta 只借鉴了一部分，这一点必须说清楚。调研推荐的是"事
 ## 假设与约束
 
 - 实现语言是 Go。服务用标准 Go 工具链构建，不依赖 CGO。
-- PostgreSQL 作为存储，使用独立的 `event_hub` 数据库和独立的 `event_hub` 角色。
+- 存储引擎可选，由 `EVENT_HUB_DATABASE_DRIVER` 决定：默认 `postgres`，使用独立的 `event_hub` 数据库和独立的 `event_hub` 角色；单机部署可设为 `sqlite`，此时 `EVENT_HUB_DATABASE_DSN` 指向一个数据库文件路径，无需外部数据库进程。两种引擎共用同一套 SQL 与同一份表结构，差异只在驱动、连接池与行锁策略。
 - 服务监听端口 8005。
 - 配置优先级为进程环境变量，然后 `.env.local`，然后 `.env`，然后内置默认值。
 - 身份以 `x-external-user-id` 到达。没有 bearer token，也没有 admin API key，因为没有管理员角色。

@@ -81,20 +81,20 @@ def test_health_is_exempt_from_identity(client) -> None:
 def test_no_stored_column_carries_the_identity(database_ready) -> None:
     """C5: no table has a column that could hold the caller identity.
 
-    The markers are bound as parameters rather than written into the SQL text. A
-    literal ``%external%`` is read by the driver as a placeholder and rejected, so
-    the pattern is passed as a value and concatenated by the database.
+    The schema is read through the harness rather than through one engine's catalog,
+    because PostgreSQL and SQLite publish their columns in different places. A check
+    written against ``information_schema`` alone would pass on SQLite by finding no
+    rows at all, which is a false pass rather than a proof.
     """
-    patterns = [f"%{marker}%" for marker in IDENTITY_COLUMN_MARKERS]
-    rows = database.scalar(
-        "SELECT count(*) FROM information_schema.columns "
-        "WHERE table_schema = 'public' AND ("
-        "column_name ILIKE %s OR column_name ILIKE %s OR column_name ILIKE %s)",
-        tuple(patterns),
-    )
+    offending = [
+        (table, column)
+        for table, column in database.columns()
+        if any(marker in column.lower() for marker in IDENTITY_COLUMN_MARKERS)
+    ]
 
-    assert rows == 0, (
-        "a stored identity column would let the identity influence data semantics"
+    assert offending == [], (
+        "a stored identity column would let the identity influence data semantics: "
+        f"{offending}"
     )
 
 

@@ -28,12 +28,12 @@ var ruleIDSequence atomic.Int64
 // leave the rows behind.
 func newSignalRuleRepository(t *testing.T) *repositories.SignalRuleRepository {
 	t.Helper()
-	dsn := requireDatabase(t)
+	dialect, dsn := requireDatabase(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	conn, err := db.Open(ctx, dsn)
+	conn, err := db.Open(ctx, dialect, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 
