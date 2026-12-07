@@ -21,7 +21,6 @@ exactly those rows.
 
 from __future__ import annotations
 
-import os
 import time
 import urllib.parse
 from collections.abc import Iterator
@@ -33,6 +32,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from support import database, ids
 from support.client import Client
+from support.receiver import Receiver
 
 scenarios("features/producer_submission.feature")
 scenarios("features/operator_rules.feature")
@@ -55,6 +55,7 @@ class World:
     second: Any = None
     response: Any = None
     created_names: list[tuple[str, str]] = field(default_factory=list)
+    receiver: Receiver | None = None
 
     def name(self, prefix: str) -> str:
         """Return a name scoped to this scenario so cleanup can find it."""
@@ -77,14 +78,25 @@ def world(base_url: str, running_service, database_ready) -> Iterator[World]:
     value.source = ids.unique("bdd")
     value.client = Client(base_url, value.source)
     yield value
+    if value.receiver is not None:
+        value.receiver.stop()
     for table, name in value.created_names:
         database.delete_named(table, "name", name)
     database.delete_events_by_source_prefix(value.source)
 
 
-def receiver_url() -> str:
-    """Return the loopback receiver URL the delivery worker can reach."""
-    return os.environ.get("EVENT_HUB_TEST_RECEIVER_URL", "http://127.0.0.1:8099")
+def receiver_url(world: World) -> str:
+    """Start this scenario's receiver and return the URL a channel should use.
+
+    The receiver is the tracked support class the integration suite uses, so the
+    suite needs no external process and no fixed port. A fixed port would collide
+    with a developer's own receiver and with a parallel run, and the collision
+    would surface as an unrelated failure. The port is ephemeral and reported by
+    the receiver itself.
+    """
+    if world.receiver is None:
+        world.receiver = Receiver().start()
+    return world.receiver.url
 
 
 def submit_event(
@@ -109,7 +121,7 @@ def create_channel(world: World) -> str:
     body = {
         "name": world.name("bdd-channel"),
         "kind": "webhook",
-        "config": {"url": f"{receiver_url()}/hook"},
+        "config": {"url": receiver_url(world)},
     }
     response = world.client.post("/v1/channels", body)
     assert response.code == 0, response.body
@@ -360,15 +372,26 @@ def delivery_names_rule(world: World) -> None:
 
 @then("the delivery reaches the delivered state")
 def delivery_delivered(world: World) -> None:
-    """Assert the notification actually arrived at the receiver."""
+    """Assert the notification actually arrived at the receiver.
+
+    The status column alone is not evidence: it records what the sender decided,
+    not what the destination received. The receiver is owned by this scenario, so
+    the step can assert the request arrived and that its body names the event.
+    """
     deadline = time.time() + 20
     while time.time() < deadline:
         rows = deliveries_for(world, world.event_id)
         if rows and rows[0]["status"] == "delivered":
-            return
+            break
         time.sleep(0.5)
-    rows = deliveries_for(world, world.event_id)
-    pytest.fail(f"delivery did not reach delivered: {rows}")
+    else:
+        rows = deliveries_for(world, world.event_id)
+        pytest.fail(f"delivery did not reach delivered: {rows}")
+
+    assert world.receiver is not None, "the scenario created no receiver"
+    assert world.receiver.wait_for(1, timeout=5.0), "the receiver saw no request"
+    body = world.receiver.bodies()[0]
+    assert body["event_id"] == world.event_id, body
 
 
 @then("no delivery is recorded for that event")
