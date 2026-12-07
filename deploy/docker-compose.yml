@@ -1,0 +1,96 @@
+# event_hub application Docker Compose deployment (data-hub-event-hub)
+#
+# Runs the event_hub application only. PostgreSQL is shared data-hub middleware:
+# its orchestration lives in the data-hub repository root deploy/postgres/ and is
+# a separate compose project, so depends_on cannot cross compose files and is
+# deliberately not used here.
+#
+#   event_hub : host ${EVENT_HUB_HOST_PORT} -> container 8005
+#
+# Start order (operational rule, because depends_on cannot cross compose files):
+#   1. start the shared middleware project from the repository root deploy/postgres/
+#   2. wait until it is healthy:
+#        docker inspect --format '{{.State.Health.Status}}' data-hub-postgres
+#   3. then start this project from event_hub/deploy/:
+#        docker compose up -d
+# Stop in reverse order: this compose project first, then the postgres project.
+# A `docker compose down` in one project never affects the other.
+#
+# The application database `data_hub_event_hub` is owned by this application. It
+# is created idempotently during the server's own startup, together with the
+# embedded migrations. This compose file therefore never implements database
+# creation itself and never pre-creates the database in the middleware.
+#
+# Secrets: all EVENT_HUB_* configuration, including the database DSN, is read from
+# ./event_hub.secrets.env (gitignored, chmod 600). Create it from the template
+# before the first start:
+#   cp event_hub.secrets.env.example event_hub.secrets.env
+#   chmod 600 event_hub.secrets.env
+# This compose file contains no credential of any kind. The env_file entry below
+# is `required: true`, so compose fails fast with a clear message when the file is
+# missing instead of starting with an empty DSN.
+#
+# Image tag: immutable YYYYMMDDHHMMSS. Build the image from the event_hub project
+# root, then export the tag:
+#   cd .. && docker build -f deploy/Dockerfile -t data-hub-event-hub:$(date -u +%Y%m%d%H%M%S) .
+#   export EVENT_HUB_IMAGE_TAG=<that tag>
+# A mutable `latest` is intentionally not accepted as the only tag, so
+# EVENT_HUB_IMAGE_TAG has no default and compose fails fast when it is unset.
+#
+# Networking: this file attaches the container to an existing external network
+# whose name is supplied by EVENT_HUB_DOCKER_NETWORK. No subnet and no static
+# address are declared here, because a fixed address belongs to one host's
+# topology and would collide on any other. When the network does not exist yet,
+# create it once per host:
+#   docker network create <name>
+#   export EVENT_HUB_DOCKER_NETWORK=<name>
+#
+# event_hub has no admin role: every request is authenticated by the
+# x-external-user-id header. No admin API key is referenced anywhere in this file.
+#
+# The delivery worker runs in-process inside this single container, started from
+# cmd/main.go. There is no separate worker service to orchestrate here, and no
+# leader election, because one container owns the pending-delivery queue.
+
+name: data-hub-event-hub
+
+services:
+  event_hub:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: data-hub-event-hub:${EVENT_HUB_IMAGE_TAG:?EVENT_HUB_IMAGE_TAG is required, e.g. export EVENT_HUB_IMAGE_TAG=$(date -u +%Y%m%d%H%M%S)}
+    container_name: data-hub-event-hub
+    restart: unless-stopped
+    # env_file is the single source of EVENT_HUB_* configuration so that no
+    # credential is duplicated in this file. The `environment` entries below take
+    # precedence over env_file on purpose: they pin the values this topology
+    # depends on (listen port, bind address) so that the published port cannot
+    # silently disagree with the process configuration.
+    env_file:
+      - path: ./event_hub.secrets.env
+        required: true
+    environment:
+      # Pinned to the published container port and to ports.md (event_hub: 8005).
+      EVENT_HUB_PORT: "8005"
+      EVENT_HUB_HOST: 0.0.0.0
+    ports:
+      - "${EVENT_HUB_HOST_PORT:-8005}:8005"
+    networks:
+      - data_hub_net
+    healthcheck:
+      # The runtime image is Alpine and ships busybox wget but not curl, so the
+      # probe uses wget. busybox wget exits non-zero on 4xx/5xx, which means a 503
+      # from GET /healthz (a failing component) correctly marks the container
+      # unhealthy. start_period covers database creation and the embedded
+      # migrations that run before the listener comes up.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8005/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+networks:
+  data_hub_net:
+    external: true
+    name: ${EVENT_HUB_DOCKER_NETWORK:?EVENT_HUB_DOCKER_NETWORK is required, e.g. export EVENT_HUB_DOCKER_NETWORK=<existing docker network name>}

@@ -1,0 +1,90 @@
+---
+maintainer: AI
+author: DawsonLin
+workspace: .
+ProjectFolder: .
+ProjectRootFolder: ..
+ProjectCode: EVENT_HUB
+programming_language: go
+---
+
+# Environment Variables
+
+This document is the runtime configuration reference for `event_hub`. The authoritative implementation is `src/config/config.go`; every default and validation rule below is derived from `DefaultConfig`, `applyEnv`, and `Validate` rather than from a design proposal.
+
+## Loading precedence
+
+The supported precedence, from highest to lowest, is:
+
+1. Process environment variables
+2. `.env.local` in the startup directory
+3. `.env` in the startup directory
+4. Built-in defaults from `DefaultConfig`
+
+Process environment values remain authoritative over both dotenv files. The dotenv files are loaded in descending priority order because the loader never overrides a key that is already set; loading `.env` first would let it shadow `.env.local`.
+
+Empty environment values are treated as unset. Invalid integer or boolean text falls back to the current default before validation. Positive-value and cross-field constraints are then enforced by `Validate`, which refuses to start the service.
+
+## Core service and database
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_PORT` | No | `8005` | HTTP listener port. Valid range is `0` through `65535`. |
+| `EVENT_HUB_HOST` | No | Empty | HTTP bind address. An empty value binds all interfaces. |
+| `EVENT_HUB_DATABASE_DSN` | Yes | `host=127.0.0.1 port=5432 user=data_hub dbname=data_hub_event_hub sslmode=disable` | PostgreSQL connection string. The database name is replaced with the fixed constant `data_hub_event_hub` during bootstrap, so the `dbname` in this DSN is not authoritative. Every other connection setting, including `sslmode`, is preserved. In key/value form, omit an empty password or use `password=''`; never place a space immediately after `password=` before another parameter. |
+| `EVENT_HUB_SHUTDOWN_TIMEOUT_SECONDS` | No | `10` | Grace period for in-flight requests during shutdown. Must be positive. |
+
+## Audit behaviour
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_AUDIT_WRITE_FAIL_CLOSED` | No | `true` | Behaviour when an audit record cannot be persisted. `true` refuses the operation instead of discarding the record. `false` allows the operation and logs the degradation at warning level. |
+
+## Query limits
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_DEFAULT_LIST_LIMIT` | No | `20` | Page size used when a caller omits `limit`. Must be positive and must not exceed `EVENT_HUB_MAX_LIST_LIMIT`. |
+| `EVENT_HUB_MAX_LIST_LIMIT` | No | `100` | Upper bound accepted for a caller-supplied `limit`. Must be positive. |
+
+## Delivery
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_DELIVERY_MAX_ATTEMPTS` | No | `5` | Attempt budget for one delivery. A row that reaches the budget becomes `dead` and is kept as evidence that the notification was never delivered. Must be positive. |
+| `EVENT_HUB_DELIVERY_BACKOFF_BASE_MS` | No | `1000` | Wait before the second attempt in milliseconds. Later attempts double the wait. Must be positive. |
+| `EVENT_HUB_DELIVERY_TIMEOUT_SECONDS` | No | `10` | Upper bound for one HTTP attempt. A destination that accepts the connection and then stalls must not hold a worker slot forever. Must be positive. |
+| `EVENT_HUB_DELIVERY_POLL_INTERVAL_MS` | No | `1000` | How often the worker looks for pending deliveries, in milliseconds. Must be positive. |
+
+The worker runs inside the service process and is stopped through the same shutdown path as the HTTP server, so a restart leaves no orphan process behind.
+
+## Logging
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_LOG_LEVEL` | No | `info` | Accepted values are exactly `debug`, `info`, `warn`, `error`. |
+| `EVENT_HUB_LOG_OUTPUT` | No | `stdout` | Accepted values are exactly `stdout` and `file`. |
+| `EVENT_HUB_LOG_FILE_PATH` | Conditional | Empty | Required when `EVENT_HUB_LOG_OUTPUT=file`. |
+| `EVENT_HUB_LOG_MAX_SIZE_MB` | No | `100` | Size in megabytes that triggers rotation. Must be positive. |
+| `EVENT_HUB_LOG_MAX_BACKUPS` | No | `10` | Number of rotated files retained. Must be positive. |
+| `EVENT_HUB_LOG_MAX_AGE_DAYS` | No | `30` | Maximum age in days of a rotated file. Must be positive. |
+
+Rotation is implemented in application code through a portable library, so it never depends on an operating-system tool such as `logrotate`. Rotated files are compressed.
+
+## Payload redaction
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_REDACT_FIELDS` | No | Empty | Comma-separated field names added to the built-in redaction list. It extends the default list and never replaces it, so a deployment cannot remove a baseline field. Names are matched case-insensitively at any depth inside the payload. |
+
+The built-in list is `password`, `passwd`, `secret`, `client_secret`, `token`, `access_token`, `refresh_token`, `api_key`, `apikey`, `authorization`, `cookie`, `set-cookie`, `private_key`, `credential`, `credentials`, `session_key`. A matched value is replaced with `***` in responses only; the stored payload keeps the original value.
+
+## Test-only variables
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_TEST_DATABASE_DSN` | No | The default DSN above | Used only by the unit suite to reach a database. It is never read by the service. |
+
+## Variables this service does not read
+
+`event_hub` deliberately reads no admin credential. There is no `DATA_HUB_ADMIN_API_KEY` support, no bearer authentication, and no admin role, so an operator cannot accidentally enable an administrative surface that the contract does not define.

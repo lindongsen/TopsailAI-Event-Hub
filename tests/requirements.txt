@@ -1,0 +1,15 @@
+# Python dependencies for the integration and BDD suites.
+#
+# These suites talk to a real service and a real PostgreSQL, so they need a driver
+# and a runner. They are declared here rather than left implicit because a suite
+# whose dependencies are undocumented cannot be reproduced: the first person to run
+# it on a clean machine gets an ImportError and has to guess the versions.
+#
+# Install with:
+#   python3 -m pip install -r tests/requirements.txt
+#
+# The service itself has no Python dependency. This file exists only for tests.
+
+psycopg[binary]==3.3.4
+pytest==8.4.2
+pytest-bdd==8.1.0

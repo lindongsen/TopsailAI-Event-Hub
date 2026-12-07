@@ -1,0 +1,13 @@
+# Protect secrets from being committed.
+# Real secret files are never tracked; only the *.secrets.env.example template is.
+*.secrets.env
+!*.secrets.env.example
+
+# Local dotenv overrides for the compose working directory
+.env
+.env.local
+
+# Local runtime artifacts
+*.log
+__pycache__/
+*.pyc

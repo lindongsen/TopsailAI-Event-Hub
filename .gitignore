@@ -1,0 +1,14 @@
+__pycache__/
+bin/
+
+.task
+.tmp
+
+.local-*
+
+.env
+.env.local
+.env\.*
+
+.coverage
+coverage.out

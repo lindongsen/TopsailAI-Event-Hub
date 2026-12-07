@@ -1,0 +1,32 @@
+# Skill configuration for event-hub-user.
+#
+# Every value here is a default. A script reads configuration in this order,
+# highest priority first:
+#
+#   1. Command-line option, for example --api-url
+#   2. Environment variable, for example EVENT_HUB_URL
+#   3. /run/data_hub/event_hub.env
+#   4. This file
+#
+# The caller identity is never stored here. It is read from EXTERNAL_USER_ID or
+# from /run/data_hub/event_hub.env, because a committed file must not carry an
+# identity that belongs to one deployment.
+
+# Base URL of the event_hub HTTP API.
+api_base_url: "http://localhost:8005"
+
+# Timeout for one API request, in seconds.
+request_timeout: 30
+
+# Default page size when a list command omits --limit.
+default_offset: 0
+default_limit: 20
+
+# Log level for the scripts: debug, info, warn, error.
+log_level: info
+
+# Directory holding one script per endpoint.
+entrypoint: scripts
+
+# Language of the scripts.
+language: python

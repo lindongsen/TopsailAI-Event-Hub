@@ -1,0 +1,88 @@
+# event_hub runtime image (data-hub-event-hub)
+#
+# Build context MUST be the event_hub project root, so every COPY path below is
+# relative to that root. Run the build from `event_hub/`:
+#
+#   docker build -f deploy/Dockerfile \
+#     -t data-hub-event-hub:$(date -u +%Y%m%d%H%M%S) .
+#
+# Image tags are immutable YYYYMMDDHHMMSS timestamps. Never publish a mutable
+# `latest` as the only tag; `latest` may only ever be an additional convenience
+# alias.
+#
+# Optional build arguments:
+#   --build-arg GOPROXY=https://proxy.golang.org,direct
+#
+# Only the paths required to compile the binary are copied (go.mod, go.sum, cmd/,
+# src/). `deploy/` is deliberately never copied, so `.env`, `.env.local` and
+# `deploy/*.secrets.env` can never reach any image layer regardless of the root
+# `.dockerignore` contents. Database migrations stay embedded in the binary
+# (`//go:embed migrations/*.sql`); there is no runtime file read, so the image
+# needs no migration directory and works identically in a container and on a
+# developer machine.
+
+# Build stage
+FROM golang:1.25-alpine AS builder
+
+ARG GOPROXY=https://proxy.golang.org,direct
+
+ENV GOPROXY=${GOPROXY}
+ENV CGO_ENABLED=0
+ENV GOOS=linux
+
+WORKDIR /src
+
+# Module contract first so dependency download stays cached across source edits.
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd ./cmd
+COPY src ./src
+
+RUN go build -trimpath -ldflags="-s -w" -o /out/event_hub ./cmd
+
+# Runtime stage
+FROM alpine:3.20.2
+
+WORKDIR /app
+
+# ca-certificates is required for TLS to PostgreSQL and to an HTTPS webhook
+# destination. tzdata is installed only to seed the local timezone and is then
+# removed again. curl is NOT needed: Alpine ships busybox wget, which the
+# HEALTHCHECK below uses.
+RUN apk add --no-cache ca-certificates tzdata \
+    && cp /usr/share/zoneinfo/UTC /etc/localtime \
+    && echo "UTC" > /etc/timezone \
+    && apk del tzdata
+
+# Fixed non-root identity (uid/gid 1000) so a mounted volume can be chown-ed
+# deterministically by an operator or by podSecurityContext in Kubernetes.
+RUN addgroup -g 1000 -S app && adduser -u 1000 -S -G app app
+
+COPY --from=builder /out/event_hub /app/event_hub
+
+# The service writes no file by default: logs go to stdout and every record lives
+# in PostgreSQL. EVENT_HUB_LOG_OUTPUT=file is the only mode that needs a writable
+# path, and an operator who selects it must mount one.
+ENV EVENT_HUB_PORT=8005
+ENV EVENT_HUB_LOG_OUTPUT=stdout
+ENV EVENT_HUB_LOG_LEVEL=info
+
+RUN chown -R app:app /app
+
+USER app
+
+EXPOSE 8005
+
+# busybox wget exits non-zero for 4xx/5xx, so a 503 from GET /healthz (a failing
+# component) correctly marks the container unhealthy. /healthz is deliberately
+# unauthenticated, so the probe needs no identity header.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null "http://127.0.0.1:${EVENT_HUB_PORT}/healthz" || exit 1
+
+# The binary is PID 1 so SIGTERM reaches the graceful-shutdown handler directly.
+# Bootstrap (database creation, then the embedded migrations) runs inside the
+# server's own startup path, so there is no separate bootstrap command and no
+# `|| true` fallback: a failed migration aborts the process instead of leaving a
+# server running against a schema it does not understand.
+ENTRYPOINT ["/app/event_hub"]

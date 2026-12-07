@@ -1,0 +1,195 @@
+---
+maintainer: AI
+author: DawsonLin
+workspace: .
+ProjectFolder: .
+ProjectRootFolder: ..
+ProjectCode: EVENT_HUB
+programming_language: go
+---
+
+# event_hub Contract
+
+Principle layer. Defines technical boundaries, cross-boundary behavior, ownership, invariants, and forbidden crossings. Endpoint fields, types, and error codes belong in `docs/API.md`, not here.
+
+## Boundary map
+
+```text
+producer (app / log pipeline)
+        |  HTTP POST
+        v
+  [ intake boundary ]
+        |
+        +--> signal rule evaluation (signals only)
+        |
+        v
+  label rule evaluation  --->  event store (PostgreSQL)
+        |                            |
+        v                            v
+  action rule evaluation         query boundary
+        |                            |
+        v                            v
+  delivery worker  ---------->  consumer (by type / source / label / time)
+        |
+        v
+  external action channel (webhook)
+```
+
+## Seams
+
+### S-01 Producer to intake
+
+- **Sides:** external producer, `event_hub` intake.
+- **Direction:** inbound.
+- **Transport:** HTTP POST, JSON body.
+- **Exchanged semantics:** a CloudEvents envelope for risk operations; a raw signal for error logs.
+- **Error behavior:** a malformed payload is rejected with a client error naming the offending field. A rejected payload is never partially stored.
+- **Timeout and retry:** the producer may retry freely. Idempotency is guaranteed by `(source, id)`, so a retried submission does not duplicate the record.
+- **Compatibility rule:** the four CloudEvents attributes `id`, `source`, `specversion`, `type` are required and stable. Additional attributes are additive.
+- **Owner:** `event_hub`.
+
+### S-02 Intake to event store
+
+- **Sides:** intake service, PostgreSQL.
+- **Direction:** outbound write.
+- **Transport:** SQL over the shared PostgreSQL instance.
+- **Exchanged semantics:** an event record with origin fields (`source`, `type`, `intake_path`, `signal_rule_id`), envelope attributes, payload, evaluated labels, and timestamps. No caller identity is stored.
+- **Error behavior:** governed by the audit-write invariant below.
+- **Ownership:** `event_hub` is the sole writer of its own database. No other service writes these tables.
+- **Owner:** `event_hub`.
+
+### S-03 Event store to delivery
+
+- **Sides:** event store, delivery worker.
+- **Direction:** internal read then outbound write.
+- **Transport:** in-process, then HTTP POST to the configured channel.
+- **Exchanged semantics:** the event content plus the delivery attempt outcome.
+- **Error behavior:** a delivery failure never removes or mutates the event. The attempt is recorded and retried with backoff until the configured limit, then marked `dead`.
+- **Ordering and consistency:** delivery is at-least-once. Duplicate delivery is acceptable; event loss is not.
+- **Owner:** `event_hub`.
+
+### S-04 Identity boundary
+
+- **Sides:** caller, `event_hub` middleware.
+- **Direction:** inbound.
+- **Transport:** HTTP headers.
+- **Exchanged semantics:** `x-external-user-id` identifies the caller. It is the only identity mechanism; there is no bearer token and no administrator role. Identity carries one meaning only: access permission and management permission. It states who may read which records, and it says nothing about the data itself.
+- **Error behavior:** absent identity is rejected. An empty or whitespace-only `x-external-user-id` is treated as absent, not as a valid identity.
+- **Compatibility rule:** `x-external-user-id` is the designated integration point for a future external account and permission system, where it will gate query access. The MVP validates it and stores nothing; introducing caller-scoped authorization later will require a schema change and a query change, which is accepted deliberately. Because identity is a permission input and not a data attribute, it must never be used to classify, label, route, or deliver an event.
+- **Owner:** `event_hub`.
+
+### S-05 Event store to consumer
+
+- **Sides:** event store, query consumer.
+- **Direction:** outbound read.
+- **Transport:** HTTP GET, JSON response.
+- **Exchanged semantics:** stored events selected by origin fields (`source`, `type`, `intake_path`), label key-value pairs, and time range, with `offset`/`limit` pagination. Label filters combine with each other and with the other filters using AND.
+- **Error behavior:** an unknown event identifier yields not-found. An invalid filter value yields a client error naming the filter. The MVP does not scope query results by caller, because identity is not stored; this is a documented limitation, not a guarantee.
+- **Consistency:** an event is queryable by label as soon as its creation is reported successful. There is no eventual-consistency window between storage and label visibility.
+- **Owner:** `event_hub`.
+
+### S-06 Rule configuration boundary
+
+- **Sides:** operator, `event_hub` rule management.
+- **Direction:** inbound write, then internal read by the evaluation path.
+- **Transport:** HTTP, JSON body.
+- **Exchanged semantics:** three independent rule types, each with its own lifecycle: signal rules decide event creation, label rules attach labels, action rules select a channel. An action rule is the MVP's only behaviour kind; the wider product admits more kinds, and each new kind is a product decision rather than a configuration change.
+- **Error behavior:** an invalid rule is rejected and not stored. A stored rule takes effect for subsequent evaluations without a restart.
+- **Consistency:** rule changes are read at evaluation time. A rule update does not retroactively reclassify already stored events.
+- **Owner:** `event_hub`.
+
+## Invariants
+
+1. **No silent event loss.** A submission reported as successful is durably stored. A storage failure is reported as a failure, never as success.
+2. **Idempotent intake.** The same `(source, id)` yields one stored event and a stable identifier.
+3. **Event immutability.** Stored event content is never modified. State changes are appended as separate records.
+4. **Delivery failure is not event failure.** A failed action leaves the event intact and queryable.
+5. **Identity is never empty.** An empty or whitespace-only identity is rejected rather than normalized into a valid one.
+6. **Identity is validated but not persisted.** Every request must carry a non-empty `x-external-user-id`, and it is checked at the boundary. The MVP stores no identity column and does not partition queries by caller; the header is reserved for a future external account and permission system.
+7. **Identity expresses permission only.** Identity exists solely to decide, in a future version, who may read which records. It expresses access permission and management permission and nothing else: it is never a description of the data, never a classification input, and never influences labelling, routing, or delivery. Two identical occurrences from two different callers must produce identical stored records.
+8. **Fail-closed by default on audit write failure.** The default configuration refuses the operation rather than discarding the audit record. This is configurable, and the non-default mode must log the degradation.
+9. **Labels are operator-defined, never service-defined.** The service stores and evaluates label rules but hardcodes no label key or value. An event matching no rule is stored unlabelled rather than rejected, because an unclassified event is still evidence.
+10. **Labels are queryable.** Every label attached to a stored event is usable as a query filter on that event. A label that cannot be queried is a defect, not a limitation.
+11. **Rule types stay separate.** A signal rule never attaches labels, a label rule never suppresses an event, and an action rule never mutates an event. Conflating them makes behaviour unpredictable and untestable.
+12. **Origin is a field, identity is not.** Every stored record carries explicit origin fields that survive storage. No stored record carries an identity field. Origin answers where data came from; identity answers who may read it, and the MVP stores only the former.
+13. **Event, labels, and action intent commit together.** An event row, its label rows, and the delivery rows its action rules selected are written in one transaction. If any of those writes fails the whole transaction rolls back and the submission is reported as a failure, consistent with the fail-closed default. A record that exists without the labels its rules assigned is never left behind, because a silently unlabelled audit record is worse than a retryable failure and makes label evaluation untrustworthy. A record that exists without the delivery rows its action rules selected is never left behind either, because the action would be silently lost while the audit trail looked complete. Both intake paths use this same transaction, so a directly submitted event and a signal-derived event cannot diverge.
+14. **Redaction happens on read, never on write.** Sensitive payload fields are masked in responses and preserved in storage, because an audit record must stay truthful. Redaction matches field names case-insensitively at any depth inside the payload, using a default list extended by configuration rather than replaced by it.
+15. **Behaviour kinds are a closed enumeration, and the MVP has exactly one.** An action rule selects a channel and nothing else; it never runs a caller-supplied script and never calls a caller-supplied arbitrary URL. Adding a behaviour kind is a product decision that requires an executor, a failure classification, and acceptance items, so it cannot be reached by configuration alone. The MVP's single kind is webhook notification. The concept and its stored identifiers share one spelling: the table is `action_rules`, the path is `/v1/action-rules`, and the delivery field is `action_rule_id`. The identifier prefix stays `arule_`, which is opaque to callers and reads as an abbreviation of "action rule".
+
+## Origin and identity
+
+These are two different questions and the MVP answers only the first.
+
+| Question | Concept | MVP behaviour |
+|---|---|---|
+| Where did this record come from? | origin | answered by stored fields |
+| Who is allowed to read this record? | identity | not answered; no identity is stored |
+
+Identity has exactly one purpose: to decide, in a future version, who may read which records. It expresses access permission and management permission, and nothing else. It is not a description of the data, it is not a classification input, and it never influences how an event is labelled, routed, or delivered. A record's meaning must be fully determined by its origin fields and its labels, so that two identical occurrences from two different callers produce identical stored records.
+
+Origin is expressed by fields on the record, not by the caller's identity. A record's origin must remain answerable after storage, without consulting the request that created it. The origin fields are:
+
+- **`source`** — the producing system, from the CloudEvents `source` attribute. Identifies which application or pipeline sent the record.
+- **`type`** — the kind of occurrence, from the CloudEvents `type` attribute.
+- **`intake_path`** — which entry point accepted the record: a directly submitted event or a signal that matched a signal rule. This distinguishes a risk operation from an error log even when both carry the same `source`.
+- **`signal_rule_id`** — for a signal-derived event, the rule that caused it to become an event. Empty for a directly submitted event.
+
+Consequences that must hold:
+
+- Origin is queryable. `source`, `type`, and `intake_path` are filter dimensions, so an operator can ask "show me everything from the payment service" or "show me everything that arrived as an error log".
+- Identity is never a substitute for origin. Two records from the same caller but different `source` values are different origins; two records from different callers but the same `source` are the same origin.
+- The MVP cannot answer "who submitted this record". That is a deliberate consequence of storing no identity, and it must not be worked around by writing the caller header into a payload field, a label, or a free-text column. Doing so would smuggle identity into storage and make the future permission integration ambiguous.
+- When a permission system is integrated later, identity becomes an authorization input at the boundary, and nothing else. It does not retroactively become an origin field, and origin fields do not become authorization inputs.
+
+## Forbidden crossings
+
+- No service other than `event_hub` writes `event_hub` tables.
+- The delivery worker must not read or write the event store outside its own repository interface.
+- Producers must not write to the database directly; all intake goes through the HTTP boundary.
+- The intake path must not depend on the delivery path succeeding.
+- The label evaluation path must not depend on any action rule existing.
+- The MVP must not present itself as providing caller-scoped isolation. Identity is validated at the boundary but not stored, so every caller reads the same event pool; claiming otherwise would misrepresent the guarantee.
+- The caller identity must never be written into storage, including into a payload field, a label, or a free-text column. Origin fields describe where data came from; smuggling identity into them would make the future permission integration ambiguous.
+
+## Payload redaction
+
+Sensitive payload fields are masked in every response that returns event data. The
+stored record keeps the original value, because an audit trail that has been
+rewritten is not an audit trail.
+
+Matching rules:
+
+- The field name is compared case-insensitively.
+- Matching applies at any depth inside the payload, including inside nested objects
+  and inside objects held in arrays.
+- A matched value is replaced with `***` regardless of its original type, so a
+  reader cannot infer the value from its shape.
+- The default list is extended by `EVENT_HUB_REDACT_FIELDS`, never replaced by it.
+  An operator can add a field name but cannot remove a default one, so a
+  deployment cannot silently weaken the baseline.
+
+Default field names: `password`, `passwd`, `secret`, `client_secret`, `token`,
+`access_token`, `refresh_token`, `api_key`, `apikey`, `authorization`, `cookie`,
+`set-cookie`, `private_key`, `credential`, `credentials`, `session_key`.
+
+Redaction is a read-path concern only. It must not alter the stored payload, the
+label evaluation input, or the delivery payload, because those are the record and
+its consequences rather than a presentation of them.
+
+## Failure and compatibility principles
+
+- A transient storage failure blocks or fails the request; it never degrades into a warning that the caller cannot see.
+- A permanent storage failure surfaces as an error to the caller.
+- The project is unreleased and has no deployed database, so there is no schema upgrade path. A schema change is applied by editing the single migration file and recreating a development database; no compatibility layer, no additive-only rule, and no migration chain is maintained.
+- The CloudEvents envelope is the compatibility contract with producers; internal storage layout may change freely.
+- A stored rule's meaning may change with a schema edit, because no database holds rules that must survive an upgrade. The CloudEvents envelope, not the rule schema, is what producers depend on.
+
+## Implementation constraints
+
+- The service is written in Go and builds with the standard Go toolchain without CGO.
+- Database migrations are embedded in the binary at build time. The service must not read migration files from disk at runtime.
+- Configuration is read once at startup and passed downward as explicit values; business logic does not read process environment directly.
+
+## Non-goals
+
+Boundary concerns deliberately out of scope for the MVP: multi-tenant isolation policy, caller-scoped query authorization, tamper-evident storage, and multi-instance coordination. See section F of `docs/Acceptance_Criteria.md`.
