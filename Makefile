@@ -31,10 +31,10 @@ build: build-adaptors
 
 # Build one binary per action adaptor.
 #
-# Each adaptor is an independent Go module under adaptors/, so it can be lifted
-# into its own repository and released on its own schedule. The root module does
-# not contain them, which is why each one is built from its own directory rather
-# than by a package pattern from here.
+# Each adaptor is an independent project with its own Makefile, so it can be
+# lifted into its own repository and released on its own schedule. The root
+# module does not contain them, which is why each one is built from its own
+# directory rather than by a package pattern from here.
 #
 # ADAPTOR_KINDS lists the kinds to build and defaults to the kinds Event Hub
 # ships. A deployment that maintains an adaptor elsewhere builds it in its own
@@ -44,7 +44,7 @@ ADAPTOR_KINDS ?= webhook local_notify
 build-adaptors:
 	@for kind in $(ADAPTOR_KINDS); do \
 		echo "building action adaptor $$kind"; \
-		(cd adaptors/$$kind && CGO_ENABLED=0 go build -o ../../bin/event-hub-adaptor-$$kind ./cmd/...) || exit 1; \
+		$(MAKE) -C adaptors/$$kind build BIN_DIR=../../bin || exit 1; \
 	done
 
 test:
@@ -101,15 +101,16 @@ test-bdd-sqlite:
 # rewrites files that belong to no part of this repository. Naming the
 # directories keeps the step to the code it is meant to check.
 #
-# The adaptors are separate Go modules, so a vet pattern from the root does not
-# reach them. Each one is vetted from its own directory, which is also how a
-# maintainer who has lifted an adaptor into its own repository would run it.
+# The adaptors are separate projects with their own Makefiles, so a vet pattern
+# from the root does not reach them. Each one is vetted from its own directory,
+# which is also how a maintainer who has lifted an adaptor into its own
+# repository would run it.
 lint:
 	gofmt -w src cmd tests adaptors
 	go vet ./...
 	@for kind in $(ADAPTOR_KINDS); do \
 		echo "vetting action adaptor $$kind"; \
-		(cd adaptors/$$kind && go vet ./...) || exit 1; \
+		$(MAKE) -C adaptors/$$kind lint || exit 1; \
 	done
 
 run:
