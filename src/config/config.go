@@ -47,12 +47,26 @@ type Config struct {
 	// double it, so a destination that is down is not hammered by every poll tick.
 	DeliveryBackoffBaseMs int `env:"EVENT_HUB_DELIVERY_BACKOFF_BASE_MS" default:"1000"`
 
-	// DeliveryTimeoutSeconds bounds one HTTP attempt. A destination that accepts
+	// DeliveryTimeoutSeconds bounds one action attempt. A destination that accepts
 	// the connection and never answers would otherwise hold a worker slot forever.
+	// It bounds the adaptor process as well, because the budget belongs to the
+	// deployment rather than to one transport.
 	DeliveryTimeoutSeconds int `env:"EVENT_HUB_DELIVERY_TIMEOUT_SECONDS" default:"10"`
 
 	// DeliveryPollIntervalMs is how often the worker looks for pending deliveries.
 	DeliveryPollIntervalMs int `env:"EVENT_HUB_DELIVERY_POLL_INTERVAL_MS" default:"1000"`
+
+	// ActionAdaptorManifest names a JSON document mapping a channel kind to the
+	// adaptor binary that performs it.
+	//
+	// The mapping is deployment configuration and never an API field: PRD
+	// invariant 15 forbids a caller-supplied script, and a kind-to-binary mapping
+	// a request could set would make the service a remote-code-execution entry
+	// point. Only the process owner can write this file.
+	//
+	// An empty value resolves the shipped adaptors next to the service binary and
+	// then on PATH, so a plain build works without any configuration.
+	ActionAdaptorManifest string `env:"EVENT_HUB_ACTION_ADAPTOR_MANIFEST" default:""`
 
 	// RedactFields adds field names to the built-in redaction list. It extends
 	// the default list and never replaces it, so a deployment cannot remove a
@@ -164,6 +178,7 @@ func applyEnv(cfg *Config) error {
 	cfg.RedactFields = getList("EVENT_HUB_REDACT_FIELDS", cfg.RedactFields)
 	cfg.LogLevel = getString("EVENT_HUB_LOG_LEVEL", cfg.LogLevel)
 	cfg.LogOutput = getString("EVENT_HUB_LOG_OUTPUT", cfg.LogOutput)
+	cfg.ActionAdaptorManifest = getString("EVENT_HUB_ACTION_ADAPTOR_MANIFEST", cfg.ActionAdaptorManifest)
 	cfg.LogFilePath = getString("EVENT_HUB_LOG_FILE_PATH", cfg.LogFilePath)
 	cfg.LogMaxSizeMB = getInt("EVENT_HUB_LOG_MAX_SIZE_MB", cfg.LogMaxSizeMB)
 	cfg.LogMaxBackups = getInt("EVENT_HUB_LOG_MAX_BACKUPS", cfg.LogMaxBackups)
@@ -235,6 +250,26 @@ func (c *Config) Validate() error {
 // rather than silently defaulting.
 func (c *Config) Dialect() (db.Dialect, error) {
 	return db.ParseDialect(c.DatabaseDriver)
+}
+
+// ActionAdaptorManifestBytes returns the raw manifest document, or nil when the
+// configuration named none.
+//
+// The document is read here rather than inside the adaptor package so the
+// configuration boundary stays the only place that touches the filesystem for
+// startup configuration. A read failure is returned rather than treated as
+// "no manifest", because silently falling back to the built-in resolution would
+// hide a deployment mistake behind a service that appears to work.
+func (c *Config) ActionAdaptorManifestBytes() ([]byte, error) {
+	if strings.TrimSpace(c.ActionAdaptorManifest) == "" {
+		return nil, nil
+	}
+
+	raw, err := os.ReadFile(c.ActionAdaptorManifest)
+	if err != nil {
+		return nil, fmt.Errorf("read action adaptor manifest %q: %w", c.ActionAdaptorManifest, err)
+	}
+	return raw, nil
 }
 
 // Addr returns the listen address for the HTTP server.

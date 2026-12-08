@@ -2,6 +2,7 @@ package unit
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -18,13 +19,20 @@ import (
 
 // newActionRouter builds the real action routes over controllable stores, so the
 // handler paths are exercised without a database.
-func newActionRouter(channels services.ChannelStore, rules services.ActionRuleStore) *gin.Engine {
+//
+// The validator is optional so the existing cases keep their meaning: a router
+// built without one exercises the shape checks alone.
+func newActionRouter(channels services.ChannelStore, rules services.ActionRuleStore, validator ...services.ChannelValidator) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.Use(utils.RequestIDMiddleware())
 
-	handler := handlers.NewActionHandler(services.NewActionService(channels, rules))
+	service := services.NewActionService(channels, rules)
+	if len(validator) > 0 && validator[0] != nil {
+		service.WithChannelValidator(validator[0])
+	}
+	handler := handlers.NewActionHandler(service)
 
 	v1 := router.Group("/v1")
 	v1.Use(middleware.RequireIdentity())
@@ -93,10 +101,12 @@ func TestCreateChannelHandlerReturnsCreated(t *testing.T) {
 	assert.Equal(t, "https://example.test/hook", envelope.Data.Config["url"])
 }
 
-// TestCreateChannelHandlerRejectsInvalidChannel proves an unusable channel
-// reports 400 with the rule code.
+// TestCreateChannelHandlerRejectsInvalidChannel proves a channel the owning
+// adaptor refuses reports 400 with the rule code.
 func TestCreateChannelHandlerRejectsInvalidChannel(t *testing.T) {
-	router := newActionRouter(newFakeChannelStore(), newFakeActionRuleStore())
+	validator := newFakeChannelValidator("webhook")
+	validator.err = errors.New("url is required")
+	router := newActionRouter(newFakeChannelStore(), newFakeActionRuleStore(), validator)
 
 	recorder := doRequest(router, http.MethodPost, "/v1/channels",
 		`{"name":"x","kind":"webhook","config":{}}`, "user-1")
@@ -139,14 +149,15 @@ func TestCreateChannelHandlerRejectsMissingName(t *testing.T) {
 	assert.Contains(t, envelope.Message, "name is required")
 }
 
-// TestCreateChannelHandlerRejectsUnsupportedKind proves an unsupported kind reports
-// 400 with the invalid-request code.
+// TestCreateChannelHandlerRejectsUnknownKind proves a kind no adaptor owns
+// reports 400 with the rule code.
 //
-// The kind is a value outside its allowed range, which the error table assigns to
-// the invalid-request code. The rule code stays reserved for a definition that
-// parsed but describes something unusable.
-func TestCreateChannelHandlerRejectsUnsupportedKind(t *testing.T) {
-	router := newActionRouter(newFakeChannelStore(), newFakeActionRuleStore())
+// The kind is no longer a closed enum, so "unsupported" now means the deployment
+// has no adaptor for it. The rule code stays correct: the request parsed but
+// describes a channel that cannot be delivered to.
+func TestCreateChannelHandlerRejectsUnknownKind(t *testing.T) {
+	router := newActionRouter(newFakeChannelStore(), newFakeActionRuleStore(),
+		newFakeChannelValidator("webhook"))
 
 	recorder := doRequest(router, http.MethodPost, "/v1/channels",
 		`{"name":"x","kind":"email","config":{"url":"https://example.test/a"}}`, "user-1")
@@ -154,8 +165,7 @@ func TestCreateChannelHandlerRejectsUnsupportedKind(t *testing.T) {
 
 	var envelope channelEnvelope
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
-	assert.Equal(t, utils.CodeInvalidRequest, envelope.Code)
-	assert.Contains(t, envelope.Message, "kind must be")
+	assert.Equal(t, utils.CodeRuleInvalid, envelope.Code)
 }
 
 // TestUpdateChannelHandlerRejectsMissingName proves an update that drops the name

@@ -522,7 +522,10 @@ A channel is a delivery destination. It is a separate resource from an action ru
 so that one address change is a single edit rather than an edit to every rule that
 uses it.
 
-`event_hub` supports exactly one channel kind today: `webhook`.
+`event_hub` supports two channel kinds today: `webhook` and `local_notify`. The
+kind set is not fixed in the service. A deployment may name any kind in its
+adaptor manifest, but a caller can never name a program: a channel carries a kind
+and configuration, and the deployment decides which adaptor performs it.
 
 ### Channel object
 
@@ -530,15 +533,25 @@ uses it.
 |---|---|---|
 | `channel_id` | string | Identifier, prefixed `chan_`. |
 | `name` | string | Operator-facing name. Required, non-empty. |
-| `kind` | string | Delivery kind. Only `webhook` is accepted. |
-| `config` | object | Kind-specific settings. For `webhook`, requires `url`. |
+| `kind` | string | Delivery kind. `webhook` or `local_notify`, plus any kind the deployment configured. |
+| `config` | object | Kind-specific settings, validated by the adaptor that performs the kind. |
 | `enabled` | boolean | Whether the channel may be used. Defaults to `true`. |
 | `create_at_ms` | int64 | Creation time in milliseconds. |
 | `update_at_ms` | int64 | Last update time in milliseconds. |
 
-A `webhook` channel requires `config.url` with an `http` or `https` scheme and a
-non-empty host. The URL is validated when the channel is stored, not when a
-delivery is attempted.
+Configuration keys by kind:
+
+| Kind | Key | Required | Meaning |
+|---|---|---|---|
+| `webhook` | `url` | yes | `http` or `https` URL with a non-empty host. |
+| `local_notify` | `notifier` | yes | One of `desktop`, `wall`, `log`. |
+| `local_notify` | `path` | no | File name the `log` notifier appends to, inside the directory the deployment configures. A path is rejected. |
+| `local_notify` | `title` | no | Notification title. Defaults to the event type. |
+| `local_notify` | `timeout_seconds` | no | Per-attempt budget, capped by the deployment timeout. |
+
+Configuration is validated when the channel is stored, not when a delivery is
+attempted. Validation is delegated to the adaptor that performs the kind, so a
+kind-specific rule is stated once, in the place that enforces it.
 
 The URL is masked in every response, because it may embed a token in its userinfo
 or query string. The scheme, host, and path are kept because they identify the
@@ -591,10 +604,13 @@ Returns every stored channel, including disabled ones.
 
 `201` with the stored channel.
 
-`400` with `1001` for a malformed body, a missing `name`, or an unsupported `kind`.
+`400` with `1001` for a malformed body or a missing `name`.
 
-`400` with `1007` for a `webhook` channel whose `config.url` is missing, has a
-scheme other than `http` or `https`, or has an empty host.
+`400` with `1007` when the `kind` is empty, or when the channel's configuration is
+rejected by the adaptor that performs the kind. The message carries the reason the
+adaptor reported, for example `config.url must use http or https` for a `webhook`
+channel, or `config.notifier must be one of desktop, wall, log` for a
+`local_notify` channel.
 
 ### GET /v1/channels/{id}
 
@@ -613,8 +629,8 @@ Replaces the stored channel. Same body shape as `POST /v1/channels`.
 ## Action rules
 
 An action rule decides what happens to an event whose attributes match its
-conditions. In the MVP the only behaviour kind is webhook notification, so an
-action rule selects a channel. It never creates, modifies, or suppresses an event.
+conditions. An action rule selects a channel, and the channel's kind decides the
+behaviour. It never creates, modifies, or suppresses an event.
 
 Conditions use the same operators as a signal rule. Unlike a signal rule or a label
 rule, an action rule may also match on labels through the `label.<key>` field.

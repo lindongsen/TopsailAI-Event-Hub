@@ -7,6 +7,7 @@ import (
 
 	"event_hub/src/config"
 	"event_hub/src/db"
+	"event_hub/src/routes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,6 +25,7 @@ func clearConfigEnv(t *testing.T) {
 		"EVENT_HUB_REDACT_FIELDS",
 		"EVENT_HUB_LOG_LEVEL", "EVENT_HUB_LOG_OUTPUT", "EVENT_HUB_LOG_FILE_PATH",
 		"EVENT_HUB_LOG_MAX_SIZE_MB", "EVENT_HUB_LOG_MAX_BACKUPS", "EVENT_HUB_LOG_MAX_AGE_DAYS",
+		"EVENT_HUB_ACTION_ADAPTOR_MANIFEST",
 	} {
 		_ = os.Unsetenv(key)
 	}
@@ -246,4 +248,151 @@ func chdir(t *testing.T, dir string) func() {
 	return func() {
 		require.NoError(t, os.Chdir(previous))
 	}
+}
+
+// TestActionAdaptorManifestBytesReadsTheConfiguredFile proves the manifest
+// document is read at the configuration boundary, because that is the only place
+// allowed to touch the filesystem for startup configuration.
+func TestActionAdaptorManifestBytesReadsTheConfiguredFile(t *testing.T) {
+	clearConfigEnv(t)
+	path := filepath.Join(t.TempDir(), "manifest.json")
+	writeFixture(t, path, `{"webhook":"/opt/bin/event-hub-adaptor-webhook"}`)
+	t.Setenv("EVENT_HUB_ACTION_ADAPTOR_MANIFEST", path)
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+
+	raw, err := cfg.ActionAdaptorManifestBytes()
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "event-hub-adaptor-webhook")
+}
+
+// TestActionAdaptorManifestBytesWithoutConfiguration proves an unset variable
+// yields no document rather than an error, because the built-in resolution is the
+// normal case and must not be reported as a failure.
+func TestActionAdaptorManifestBytesWithoutConfiguration(t *testing.T) {
+	clearConfigEnv(t)
+	cfg := config.DefaultConfig()
+
+	raw, err := cfg.ActionAdaptorManifestBytes()
+	require.NoError(t, err)
+	assert.Nil(t, raw)
+}
+
+// TestActionAdaptorManifestBytesReportsAnUnreadableFile proves a manifest that
+// cannot be read is reported rather than treated as "no manifest".
+//
+// Silently falling back to the built-in resolution would hide a deployment
+// mistake behind a service that appears to work.
+func TestActionAdaptorManifestBytesReportsAnUnreadableFile(t *testing.T) {
+	clearConfigEnv(t)
+	missing := filepath.Join(t.TempDir(), "absent.json")
+	t.Setenv("EVENT_HUB_ACTION_ADAPTOR_MANIFEST", missing)
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+
+	raw, err := cfg.ActionAdaptorManifestBytes()
+	require.Error(t, err)
+	assert.Nil(t, raw)
+	assert.Contains(t, err.Error(), "absent.json",
+		"the message must name the file the operator configured")
+}
+
+// TestBuildAdaptorRouterRefusesAnUnreadableManifest proves a manifest the
+// operator configured but that cannot be read stops the build.
+//
+// This is the one deployment mistake that must be fatal. Falling back to the
+// shipped adaptors would start a service that appears to work while silently
+// ignoring the operator's configuration, and the mistake would only surface
+// later as a delivery failure with a reason that points at the destination
+// rather than at the manifest.
+func TestBuildAdaptorRouterRefusesAnUnreadableManifest(t *testing.T) {
+	clearConfigEnv(t)
+	missing := filepath.Join(t.TempDir(), "absent-manifest.json")
+	t.Setenv("EVENT_HUB_ACTION_ADAPTOR_MANIFEST", missing)
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+
+	router, err := routes.BuildAdaptorRouter(cfg)
+
+	require.Error(t, err)
+	assert.Nil(t, router, "a refused manifest must not yield a usable router")
+	assert.Contains(t, err.Error(), "absent-manifest.json",
+		"the message must name the file the operator configured")
+}
+
+// TestBuildAdaptorRouterServesTheConfiguredKinds proves a plain build still
+// yields a usable router, because an operator must not have to install anything
+// for the service to start.
+//
+// The shipped adaptors are resolved next to the service binary, which under a
+// test run is the test binary itself, so no shipped binary is present and the
+// resolved kind set is empty. That is the behaviour that matters here: a missing
+// optional binary is reported and the build continues, rather than refusing to
+// start. Finding a shipped binary next to the service is asserted separately in
+// the registry tests, where the resolution rule itself is under test.
+func TestBuildAdaptorRouterServesTheConfiguredKinds(t *testing.T) {
+	clearConfigEnv(t)
+	custom := filepath.Join(t.TempDir(), "event-hub-adaptor-webhook")
+	writeFixture(t, custom, "#!/bin/sh\nexit 0\n")
+	require.NoError(t, os.Chmod(custom, 0o755))
+
+	manifest := filepath.Join(t.TempDir(), "manifest.json")
+	writeFixture(t, manifest, `{"webhook":"`+custom+`"}`)
+	t.Setenv("EVENT_HUB_ACTION_ADAPTOR_MANIFEST", manifest)
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+
+	router, err := routes.BuildAdaptorRouter(cfg)
+
+	require.NoError(t, err)
+	require.NotNil(t, router)
+	assert.True(t, router.Supports("webhook"),
+		"a configured kind must be served without any other configuration")
+	assert.False(t, router.Supports("local_notify"),
+		"a kind with no binary must not be offered, or a channel would be accepted and then fail")
+}
+
+// TestBuildAdaptorRouterSurvivesAMissingShippedAdaptor proves an absent shipped
+// binary does not stop the build, because refusing to start would take down a
+// working deployment over one missing optional binary.
+func TestBuildAdaptorRouterSurvivesAMissingShippedAdaptor(t *testing.T) {
+	clearConfigEnv(t)
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+
+	router, err := routes.BuildAdaptorRouter(cfg)
+
+	require.NoError(t, err, "a missing optional adaptor must not be fatal")
+	require.NotNil(t, router)
+	assert.Empty(t, router.Kinds(),
+		"with no binary present the router serves nothing rather than claiming a kind it cannot perform")
+}
+
+// TestBuildAdaptorRouterHonoursTheConfiguredManifest proves an explicit entry
+// wins over the shipped default, because a deployment must be able to point one
+// kind at its own build without changing the others.
+func TestBuildAdaptorRouterHonoursTheConfiguredManifest(t *testing.T) {
+	clearConfigEnv(t)
+	custom := filepath.Join(t.TempDir(), "custom-webhook")
+	writeFixture(t, custom, "#!/bin/sh\nexit 0\n")
+	require.NoError(t, os.Chmod(custom, 0o755))
+
+	manifest := filepath.Join(t.TempDir(), "manifest.json")
+	writeFixture(t, manifest, `{"webhook":"`+custom+`"}`)
+	t.Setenv("EVENT_HUB_ACTION_ADAPTOR_MANIFEST", manifest)
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+
+	router, err := routes.BuildAdaptorRouter(cfg)
+
+	require.NoError(t, err)
+	require.NotNil(t, router)
+	assert.True(t, router.Supports("webhook"),
+		"the configured kind must be served")
+	assert.Contains(t, router.Kinds(), "webhook")
 }

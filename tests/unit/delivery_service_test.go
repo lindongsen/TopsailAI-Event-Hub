@@ -92,14 +92,14 @@ func (f *fakeDeliveryStore) List(_ context.Context, _ models.DeliveryFilter) ([]
 
 // fakeSender is a controllable DeliverySender.
 type fakeSender struct {
-	outcome  services.DeliveryOutcome
+	outcome  models.DeliveryOutcome
 	calls    int
 	lastChan *models.Channel
 	lastBody *models.DeliveryPayload
 }
 
 // Send records the attempt and returns the configured outcome.
-func (f *fakeSender) Send(_ context.Context, channel *models.Channel, payload *models.DeliveryPayload) services.DeliveryOutcome {
+func (f *fakeSender) Send(_ context.Context, channel *models.Channel, payload *models.DeliveryPayload) models.DeliveryOutcome {
 	f.calls++
 	f.lastChan = channel
 	f.lastBody = payload
@@ -158,7 +158,7 @@ func deliveryService(store *fakeDeliveryStore, sender *fakeSender, maxAttempts i
 // delivered status, which is the only outcome that ends the retry series.
 func TestRunOnceMarksDeliveredOnSuccess(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 
 	attempted, err := deliveryService(store, sender, 5).RunOnce(context.Background())
 
@@ -173,7 +173,7 @@ func TestRunOnceMarksDeliveredOnSuccess(t *testing.T) {
 // row pending, so the next run tries again.
 func TestRunOnceMarksRetryOnRetryableFailure(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Retryable: true, Reason: "status 500"}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Retryable: true, Reason: "status 500"}}
 
 	attempted, err := deliveryService(store, sender, 5).RunOnce(context.Background())
 
@@ -192,7 +192,7 @@ func TestRunOnceMarksRetryOnRetryableFailure(t *testing.T) {
 // destination outage would become a permanently lost action.
 func TestRunOnceSchedulesRetryInTheFuture(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Retryable: true, Reason: "status 500"}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Retryable: true, Reason: "status 500"}}
 
 	_, err := deliveryService(store, sender, 5).RunOnce(context.Background())
 
@@ -206,12 +206,12 @@ func TestRunOnceSchedulesRetryInTheFuture(t *testing.T) {
 // attempt count, so a destination that stays down is not hammered at a fixed rate.
 func TestRunOnceGrowsRetryDelayWithAttempts(t *testing.T) {
 	first := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	_, err := deliveryService(first, &fakeSender{outcome: services.DeliveryOutcome{Retryable: true, Reason: "status 500"}}, 5).
+	_, err := deliveryService(first, &fakeSender{outcome: models.DeliveryOutcome{Retryable: true, Reason: "status 500"}}, 5).
 		RunOnce(context.Background())
 	require.NoError(t, err)
 
 	third := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 3)}}
-	_, err = deliveryService(third, &fakeSender{outcome: services.DeliveryOutcome{Retryable: true, Reason: "status 500"}}, 5).
+	_, err = deliveryService(third, &fakeSender{outcome: models.DeliveryOutcome{Retryable: true, Reason: "status 500"}}, 5).
 		RunOnce(context.Background())
 	require.NoError(t, err)
 
@@ -226,7 +226,7 @@ func TestRunOnceGrowsRetryDelayWithAttempts(t *testing.T) {
 // payload only delays the moment an operator learns the action was lost.
 func TestRunOnceMarksDeadOnPermanentFailure(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Retryable: false, Reason: "status 400"}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Retryable: false, Reason: "status 400"}}
 
 	attempted, err := deliveryService(store, sender, 5).RunOnce(context.Background())
 
@@ -241,7 +241,7 @@ func TestRunOnceMarksDeadOnPermanentFailure(t *testing.T) {
 // the backlog forever.
 func TestRunOnceMarksDeadWhenBudgetExhausted(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 5)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Retryable: true, Reason: "status 503"}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Retryable: true, Reason: "status 503"}}
 
 	attempted, err := deliveryService(store, sender, 5).RunOnce(context.Background())
 
@@ -256,7 +256,7 @@ func TestRunOnceMarksDeadWhenBudgetExhausted(t *testing.T) {
 // gone.
 func TestRunOnceMarksDeadWhenEventIsMissing(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 	service := services.NewDeliveryService(
 		store,
 		&fakeChannelReader{channels: map[string]*models.Channel{"chan_1": enabledChannel("chan_1")}},
@@ -278,7 +278,7 @@ func TestRunOnceMarksDeadWhenEventIsMissing(t *testing.T) {
 // longer exists is abandoned for the same reason.
 func TestRunOnceMarksDeadWhenChannelIsMissing(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 	service := services.NewDeliveryService(
 		store,
 		&fakeChannelReader{channels: map[string]*models.Channel{}},
@@ -329,7 +329,7 @@ func TestRunOnceStopsOnCancelledContext(t *testing.T) {
 		pendingDelivery("dlv_1", 1),
 		pendingDelivery("dlv_2", 1),
 	}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -344,7 +344,7 @@ func TestRunOnceStopsOnCancelledContext(t *testing.T) {
 // fields of the event, so a receiver can correlate the notification.
 func TestRunOnceBuildsPayloadWithOriginFields(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 
 	_, err := deliveryService(store, sender, 5).RunOnce(context.Background())
 

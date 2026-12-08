@@ -57,6 +57,16 @@ func BuildDependencies(cfg *config.Config, conn *db.DB) (*Dependencies, error) {
 	actionRuleRepo := repositories.NewActionRuleRepository(conn.Conn())
 	actionService := services.NewActionService(channelRepo, actionRuleRepo)
 
+	// The adaptor router is built once and shared by both consumers. It is the
+	// only place a channel kind becomes a process, so the action service and the
+	// delivery service agree on which kinds exist without either of them
+	// knowing how an action is performed.
+	adaptorRouter, err := BuildAdaptorRouter(cfg)
+	if err != nil {
+		return nil, err
+	}
+	actionService.WithChannelValidator(adaptorRouter)
+
 	// The planner is built before the intake services because both of them
 	// depend on it. One instance is shared so a direct submission and a
 	// signal-derived event are routed by the same rules.
@@ -84,12 +94,11 @@ func BuildDependencies(cfg *config.Config, conn *db.DB) (*Dependencies, error) {
 	// query uses row locking on PostgreSQL and a single-writer transaction on
 	// SQLite.
 	deliveryRepo := repositories.NewDeliveryRepository(conn.Conn(), conn.Dialect())
-	sender := services.NewWebhookSender(time.Duration(cfg.DeliveryTimeoutSeconds) * time.Second)
 	deliveryService := services.NewDeliveryService(
 		deliveryRepo,
 		channelRepo,
 		eventRepo,
-		sender,
+		adaptorRouter,
 		cfg.DeliveryMaxAttempts,
 		time.Duration(cfg.DeliveryBackoffBaseMs)*time.Millisecond,
 	).WithMetrics(registry)

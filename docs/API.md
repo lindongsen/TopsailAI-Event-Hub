@@ -722,7 +722,9 @@ Response `404` with code `1003` when no rule has that identifier.
 
 A channel is a delivery destination. It is a separate resource from an action rule so that one address change is a single edit rather than an edit to every rule that uses it.
 
-`event_hub` supports exactly one channel kind today: `webhook`. A channel kind that cannot be verified end to end is a promise the service cannot keep, so email and chat kinds are deliberately absent.
+A channel kind names the adaptor that performs the action. `event_hub` ships two: `webhook`, which posts the event to an HTTP endpoint, and `local_notify`, which raises a message on the host running the service. The kind set is not fixed in the service: a deployment can name any kind in its adaptor manifest, and the service will drive whatever binary that manifest points at. What a caller can never do is name a binary. The kind-to-binary mapping is deployment configuration, so the extension point cannot become a remote-code-execution entry point. See `Contract.md` seam S-07.
+
+A channel kind that cannot be verified end to end is a promise the service cannot keep, so email and chat kinds are deliberately absent.
 
 ### Channel object
 
@@ -730,13 +732,25 @@ A channel is a delivery destination. It is a separate resource from an action ru
 |---|---|---|
 | `channel_id` | string | Identifier, prefixed `chan_`. |
 | `name` | string | Operator-facing name. Required, non-empty. |
-| `kind` | string | Delivery kind. Only `webhook` is accepted. |
-| `config` | object | Kind-specific settings. For `webhook`, requires `url`. |
+| `kind` | string | Delivery kind. `webhook` and `local_notify` are shipped; a deployment may add more through its adaptor manifest. |
+| `config` | object | Kind-specific settings, validated by the adaptor that performs the kind. |
 | `enabled` | boolean | Whether the channel may be used. Defaults to `true` when omitted. |
 | `create_at_ms` | int64 | Creation time in milliseconds. |
 | `update_at_ms` | int64 | Last update time in milliseconds. |
 
-A `webhook` channel requires `config.url` with an `http` or `https` scheme and a non-empty host. The URL is validated when the channel is stored, not when a delivery is attempted: discovering a malformed address during an incident is too late, because the notification that mattered is already lost.
+Each kind defines its own configuration keys, and the adaptor that performs the kind owns their validation:
+
+| Kind | Keys | Meaning |
+|---|---|---|
+| `webhook` | `url` | Required. An `http` or `https` URL with a non-empty host. |
+| `local_notify` | `notifier` | Required. One of `desktop`, `wall`, `log`. |
+| `local_notify` | `path` | Optional. The file name the `log` notifier appends to, inside the directory the deployment configures through `EVENT_HUB_LOCAL_NOTIFY_LOG_DIR`. An absolute path, a path containing a separator, a name containing `..`, and a symlink are all rejected, because a channel that could name a path would let any caller with channel-create permission append chosen text to any file the service can write. |
+| `local_notify` | `title` | Optional. The message title. Defaults to the event type. |
+| `local_notify` | `timeout_seconds` | Optional. Per-channel bound on one attempt, capped by the deployment timeout. |
+
+Configuration is validated when the channel is stored, not when a delivery is attempted: discovering a malformed address during an incident is too late, because the notification that mattered is already lost. The service asks the adaptor to validate, so a kind-specific rule is stated once, in the adaptor that enforces it, rather than duplicated in the service.
+
+A kind whose adaptor binary is not installed is rejected at channel creation with a clear reason, and the service keeps running for the other kinds.
 
 ### GET /v1/channels
 
@@ -804,9 +818,9 @@ Response `201`:
 }
 ```
 
-Response `400` with code `1001` for a malformed body, a missing `name`, or an unsupported `kind`.
+Response `400` with code `1001` for a malformed body or a missing `name`. Response `400` with code `1007` when `kind` is empty; a non-empty kind the deployment has no adaptor for is reported through the adaptor reason below rather than rejected here, so the service does not need to know the kind list to store a channel.
 
-Response `400` with code `1007` for a `webhook` channel whose `config.url` is missing, has a scheme other than `http` or `https`, or has an empty host.
+Response `400` with code `1007` when the channel configuration is unusable. The message carries the reason the adaptor reported, for example a `webhook` channel whose `config.url` is missing, has a scheme other than `http` or `https`, or has an empty host, or a `local_notify` channel whose `config.notifier` is missing or is not one of `desktop`, `wall`, `log`.
 
 ### GET /v1/channels/{id}
 
@@ -842,9 +856,9 @@ Response `404` with code `1003` when no channel has that identifier.
 
 ## Action Rules
 
-An action rule decides what happens to an event whose attributes match its conditions. In the MVP the only behaviour kind is webhook notification, so an action rule selects a channel and nothing else. It never creates, modifies, or suppresses an event; those questions belong to signal rules and label rules.
+An action rule decides what happens to an event whose attributes match its conditions. An action rule selects a channel and nothing else; the channel's kind decides what the action actually is. It never creates, modifies, or suppresses an event; those questions belong to signal rules and label rules.
 
-Behaviour kinds are a closed enumeration. An action rule never runs a caller-supplied script and never calls a caller-supplied arbitrary URL, because either would turn the service into a remote code execution entry point or a general HTTP client. Adding a behaviour kind is a product decision that requires an executor, a failure classification, and acceptance items.
+The set of kinds is controlled by the deployment, not by the caller. An action rule never runs a caller-supplied script and never calls a caller-supplied arbitrary URL, because either would turn the service into a remote code execution entry point or a general HTTP client. A kind is performed by an adaptor binary the process owner configured, so adding a kind is a deployment change plus a product decision, not something a request can express.
 
 The concept and its stored identifiers share one spelling. The table is `action_rules`, the path is `/v1/action-rules`, and a delivery reports `action_rule_id`. The identifier prefix stays `arule_`, which is opaque to callers and reads as an abbreviation of "action rule".
 

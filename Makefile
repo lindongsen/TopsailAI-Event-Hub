@@ -16,13 +16,36 @@ TEST_DATABASE_DRIVER ?= postgres
 # under .tmp so a test artifact never lands in the source tree.
 SQLITE_TEST_DSN ?= $(CURDIR)/.tmp/test-sqlite/event_hub.db
 
-.PHONY: build test test-coverage test-integration test-integration-sqlite test-bdd test-bdd-sqlite lint run clean
+.PHONY: build build-adaptors test test-coverage test-integration test-integration-sqlite test-bdd test-bdd-sqlite lint run clean
 
-# Build the service binary. CGO is disabled so the artifact is a static binary
-# that runs identically in a container and on a developer machine. The SQLite
-# driver is pure Go, so disabling CGO does not remove SQLite support.
-build:
+# Build the service binary and the action adaptors it drives. CGO is disabled so
+# the artifacts are static binaries that run identically in a container and on a
+# developer machine. The SQLite driver is pure Go, so disabling CGO does not
+# remove SQLite support.
+#
+# The adaptors are built with the service because the service resolves a channel
+# kind to a binary named after that kind in its own directory. A build that
+# produced only the service would start cleanly and then reject every channel.
+build: build-adaptors
 	CGO_ENABLED=0 go build -o bin/event_hub ./cmd
+
+# Build one binary per action adaptor.
+#
+# Each adaptor is an independent Go module under adaptors/, so it can be lifted
+# into its own repository and released on its own schedule. The root module does
+# not contain them, which is why each one is built from its own directory rather
+# than by a package pattern from here.
+#
+# ADAPTOR_KINDS lists the kinds to build and defaults to the kinds Event Hub
+# ships. A deployment that maintains an adaptor elsewhere builds it in its own
+# pipeline and names it in the manifest instead.
+ADAPTOR_KINDS ?= webhook local_notify
+
+build-adaptors:
+	@for kind in $(ADAPTOR_KINDS); do \
+		echo "building action adaptor $$kind"; \
+		(cd adaptors/$$kind && CGO_ENABLED=0 go build -o ../../bin/event-hub-adaptor-$$kind ./cmd/...) || exit 1; \
+	done
 
 test:
 	go test ./...
@@ -69,9 +92,25 @@ test-bdd-sqlite:
 	mkdir -p $(dir $(SQLITE_TEST_DSN))
 	cd tests/bdd && $(SQLITE_ENV) $(PYTHON) -m pytest -o addopts="" -q --color=no
 
+# Format and vet every module in the repository.
+#
+# The format step names the project directories instead of the repository root.
+# `gofmt -w .` walks every directory it can reach, including the ones that hold
+# nothing this project owns. A downloaded Go toolchain under .tmp is exactly
+# such a directory: it carries its own testdata fixtures, and formatting them
+# rewrites files that belong to no part of this repository. Naming the
+# directories keeps the step to the code it is meant to check.
+#
+# The adaptors are separate Go modules, so a vet pattern from the root does not
+# reach them. Each one is vetted from its own directory, which is also how a
+# maintainer who has lifted an adaptor into its own repository would run it.
 lint:
-	gofmt -w .
+	gofmt -w src cmd tests adaptors
 	go vet ./...
+	@for kind in $(ADAPTOR_KINDS); do \
+		echo "vetting action adaptor $$kind"; \
+		(cd adaptors/$$kind && go vet ./...) || exit 1; \
+	done
 
 run:
 	go run ./cmd

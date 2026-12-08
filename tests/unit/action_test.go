@@ -27,9 +27,13 @@ func actionEvent(labels map[string]string) *models.Event {
 	}
 }
 
-// TestChannelValidateRequiresWebhookURL proves a channel without a usable
-// destination is rejected at configuration time rather than at delivery time.
-func TestChannelValidateRequiresWebhookURL(t *testing.T) {
+// TestChannelValidateChecksShapeOnly proves the model rejects only what every
+// kind has in common: a name and a kind.
+//
+// The kind-specific rules belong to the adaptor that owns the kind, so a channel
+// of a kind the service has never heard of is still shaped like a channel. That
+// is what lets a deployment add a kind without a code change.
+func TestChannelValidateChecksShapeOnly(t *testing.T) {
 	cases := []struct {
 		name    string
 		channel models.Channel
@@ -41,24 +45,14 @@ func TestChannelValidateRequiresWebhookURL(t *testing.T) {
 			wantErr: "name is required",
 		},
 		{
-			name:    "unsupported kind",
-			channel: models.Channel{Name: "mail", Kind: "email", Config: map[string]string{"url": "https://example.test/hook"}},
-			wantErr: "kind must be",
+			name:    "missing kind",
+			channel: models.Channel{Name: "hook", Config: map[string]string{"url": "https://example.test/hook"}},
+			wantErr: "kind is required",
 		},
 		{
-			name:    "missing url",
-			channel: models.Channel{Name: "hook", Kind: models.ChannelKindWebhook, Config: map[string]string{}},
-			wantErr: "config.url is required",
-		},
-		{
-			name:    "unsupported scheme",
-			channel: models.Channel{Name: "hook", Kind: models.ChannelKindWebhook, Config: map[string]string{"url": "ftp://example.test/hook"}},
-			wantErr: "must use http or https",
-		},
-		{
-			name:    "missing host",
-			channel: models.Channel{Name: "hook", Kind: models.ChannelKindWebhook, Config: map[string]string{"url": "http:///hook"}},
-			wantErr: "must include a host",
+			name:    "blank kind",
+			channel: models.Channel{Name: "hook", Kind: "   "},
+			wantErr: "kind is required",
 		},
 	}
 
@@ -71,14 +65,35 @@ func TestChannelValidateRequiresWebhookURL(t *testing.T) {
 	}
 }
 
-// TestChannelValidateAcceptsWebhook proves a well-formed webhook channel passes.
-func TestChannelValidateAcceptsWebhook(t *testing.T) {
-	channel := models.Channel{
-		Name:   "risk hook",
-		Kind:   models.ChannelKindWebhook,
-		Config: map[string]string{"url": "https://example.test/hook"},
+// TestChannelValidateAcceptsAnyKind proves a kind the service does not know is
+// still a valid channel shape.
+//
+// Whether an adaptor exists for the kind is a deployment question, answered by
+// the router at channel create and update, not a model question.
+func TestChannelValidateAcceptsAnyKind(t *testing.T) {
+	cases := []models.Channel{
+		{
+			Name:   "risk hook",
+			Kind:   models.ChannelKindWebhook,
+			Config: map[string]string{"url": "https://example.test/hook"},
+		},
+		{
+			Name:   "operator desk",
+			Kind:   models.ChannelKindLocalNotify,
+			Config: map[string]string{"notifier": "desktop"},
+		},
+		{
+			Name:   "future kind",
+			Kind:   "pagerduty",
+			Config: map[string]string{"routing_key": "abc"},
+		},
 	}
-	require.NoError(t, channel.Validate())
+
+	for _, channel := range cases {
+		t.Run(channel.Kind, func(t *testing.T) {
+			require.NoError(t, channel.Validate())
+		})
+	}
 }
 
 // TestActionRuleValidateRejectsUnusableRule proves a rule that could not be

@@ -57,15 +57,28 @@ type ActionRuleStore interface {
 	ListEnabled(ctx context.Context) ([]models.ActionRule, error)
 }
 
+// ChannelValidator checks a channel against the adaptor that owns its kind.
+//
+// It is declared here, where it is consumed, so the action service depends on the
+// capability rather than on the adaptor package. The router satisfies it
+// structurally, and a test can supply a fake without starting a process.
+type ChannelValidator interface {
+	Validate(channel *models.Channel) error
+}
+
 // ActionService owns channel and action rule management.
 //
 // It does not deliver anything. Delivery is a separate concern with its own
 // failure modes, so keeping it out of this service means a rule can be managed
-// even when the network is unreachable.
+// even when a destination is unreachable.
 type ActionService struct {
 	channels ChannelStore
 	rules    ActionRuleStore
-	now      func() int64
+	// validator checks a channel through its kind's adaptor. It is optional: a
+	// service built without one still stores channels, and the kind-specific
+	// rules are then enforced only at delivery time.
+	validator ChannelValidator
+	now       func() int64
 }
 
 // NewActionService builds the service over the channel and rule stores.
@@ -77,10 +90,26 @@ func NewActionService(channels ChannelStore, rules ActionRuleStore) *ActionServi
 	}
 }
 
+// WithChannelValidator attaches the adaptor-backed validator.
+//
+// It is a setter rather than a constructor argument because the validator is
+// optional and every existing caller would otherwise have to pass nil.
+func (s *ActionService) WithChannelValidator(validator ChannelValidator) *ActionService {
+	s.validator = validator
+	return s
+}
+
 // CreateChannel validates and stores a new channel.
 func (s *ActionService) CreateChannel(ctx context.Context, raw []byte) (*models.Channel, error) {
 	channel, err := parseChannel(raw)
 	if err != nil {
+		return nil, err
+	}
+
+	// The kind-specific rules are checked by the adaptor that owns the kind, so a
+	// destination that cannot work is rejected while the operator is still
+	// configuring it rather than during an incident.
+	if err := s.validateChannel(channel); err != nil {
 		return nil, err
 	}
 
@@ -110,6 +139,12 @@ func (s *ActionService) UpdateChannel(ctx context.Context, id string, raw []byte
 		return nil, err
 	}
 
+	// The new configuration is checked before it replaces the stored one, so a
+	// channel that cannot deliver is never left in the table.
+	if err := s.validateChannel(channel); err != nil {
+		return nil, err
+	}
+
 	channel.ID = existing.ID
 	channel.CreateAtMs = existing.CreateAtMs
 	channel.UpdateAtMs = s.now()
@@ -118,6 +153,22 @@ func (s *ActionService) UpdateChannel(ctx context.Context, id string, raw []byte
 		return nil, err
 	}
 	return channel, nil
+}
+
+// validateChannel asks the adaptor that owns the kind whether the channel is
+// usable.
+//
+// A service built without a validator skips the check. That keeps the validator
+// optional for callers that only manage rules, while the composition root always
+// supplies the router so a real deployment never stores an undeliverable channel.
+func (s *ActionService) validateChannel(channel *models.Channel) error {
+	if s.validator == nil {
+		return nil
+	}
+	if err := s.validator.Validate(channel); err != nil {
+		return fmt.Errorf("%w: %s", ErrInvalidChannel, err.Error())
+	}
+	return nil
 }
 
 // DeleteChannel removes a stored channel.
@@ -243,10 +294,10 @@ func parseChannel(raw []byte) (*models.Channel, error) {
 	if strings.TrimSpace(request.Name) == "" {
 		return nil, fmt.Errorf("%w: name is required", ErrMalformedChannelBody)
 	}
-	if request.Kind != models.ChannelKindWebhook {
-		return nil, fmt.Errorf("%w: kind must be %q", ErrMalformedChannelBody, models.ChannelKindWebhook)
-	}
 
+	// The kind is not checked against a fixed list here. It is checked against
+	// the registered adaptors by the caller, which is what lets a deployment add
+	// a kind without a code change while still rejecting one that has no binary.
 	if err := channel.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidChannel, err.Error())
 	}

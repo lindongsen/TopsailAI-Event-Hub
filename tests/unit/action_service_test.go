@@ -3,6 +3,7 @@ package unit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,49 @@ import (
 	"event_hub/src/repositories"
 	"event_hub/src/services"
 )
+
+// fakeChannelValidator is a controllable stand-in for the adaptor-backed
+// validator.
+//
+// The service must not know which adaptor owns a kind, so the tests inject a
+// validator and assert the service delegates to it and reports its refusal.
+type fakeChannelValidator struct {
+	// kinds lists the kinds this validator accepts.
+	kinds map[string]bool
+	// err is returned for every accepted kind when set.
+	err error
+	// calls records the kinds it was asked about.
+	calls []string
+}
+
+// newFakeChannelValidator builds a validator that accepts the given kinds.
+func newFakeChannelValidator(kinds ...string) *fakeChannelValidator {
+	validator := &fakeChannelValidator{kinds: map[string]bool{}}
+	for _, kind := range kinds {
+		validator.kinds[kind] = true
+	}
+	return validator
+}
+
+// Supports reports whether the kind has an adaptor.
+func (v *fakeChannelValidator) Supports(kind string) bool {
+	return v.kinds[kind]
+}
+
+// Validate checks the channel and records the request.
+//
+// A kind with no registered adaptor is refused, mirroring the real router: the
+// service must not be able to store a channel nothing can deliver to.
+func (v *fakeChannelValidator) Validate(channel *models.Channel) error {
+	v.calls = append(v.calls, channel.Kind)
+	if !v.kinds[channel.Kind] {
+		return fmt.Errorf("no adaptor is registered for channel kind %q", channel.Kind)
+	}
+	if v.err != nil {
+		return v.err
+	}
+	return nil
+}
 
 // fakeChannelStore is an in-memory channel store.
 type fakeChannelStore struct {
@@ -248,14 +292,35 @@ func TestCreateChannelNamesTheFieldWithTheWrongType(t *testing.T) {
 		"the body is an object, so the message must not claim otherwise")
 }
 
-// TestCreateChannelRejectsInvalidChannel proves an unusable channel reports the
-// rule error.
-func TestCreateChannelRejectsInvalidChannel(t *testing.T) {
+// TestCreateChannelDelegatesValidationToAdaptor proves the service asks the
+// adaptor that owns the kind, and reports the adaptor's refusal as the rule
+// error.
+//
+// The service no longer knows what a webhook or a desktop notification needs, so
+// the only way it can reject an unusable channel is by delegating.
+func TestCreateChannelDelegatesValidationToAdaptor(t *testing.T) {
 	service, _, _ := newActionService()
+	validator := newFakeChannelValidator("webhook")
+	validator.err = errors.New("url is required")
+	service.WithChannelValidator(validator)
 
 	_, err := service.CreateChannel(context.Background(), []byte(`{"name":"x","kind":"webhook","config":{}}`))
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, services.ErrInvalidChannel))
+	assert.Equal(t, []string{"webhook"}, validator.calls,
+		"the service must ask the adaptor exactly once")
+}
+
+// TestCreateChannelRejectsUnknownKind proves a kind with no adaptor is refused
+// before any store write, because a channel that can never be delivered must not
+// be created.
+func TestCreateChannelRejectsUnknownKind(t *testing.T) {
+	service, channels, _ := newActionService()
+	service.WithChannelValidator(newFakeChannelValidator("webhook"))
+
+	_, err := service.CreateChannel(context.Background(), []byte(`{"name":"x","kind":"pagerduty","config":{}}`))
+	require.Error(t, err)
+	assert.Empty(t, channels.channels, "a refused channel must not be stored")
 }
 
 // TestUpdateChannelPreservesIdentity proves an update keeps the identifier and

@@ -10,7 +10,7 @@ programming_language: go
 
 # event_hub
 
-`event_hub` is a stateless REST microservice, written in Go, that turns risk operations and error logs into stored, queryable events, labels them, and triggers a configured action on the ones that matter. In the MVP the only action kind is a webhook notification.
+`event_hub` is a stateless REST microservice, written in Go, that turns risk operations and error logs into stored, queryable events, labels them, and triggers a configured action on the ones that matter. Two actions ship today: a webhook notification and a local message notification.
 
 The authoritative acceptance criteria live in `docs/Acceptance_Criteria.md`. This overview is orientation only and must not be treated as a second specification.
 

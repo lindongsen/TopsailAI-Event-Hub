@@ -32,7 +32,11 @@ producer (app / log pipeline)
   delivery worker  ---------->  consumer (by type / source / label / time)
         |
         v
-  external action channel (webhook)
+  [ action adaptor boundary ]  one-shot child process per action
+        |            |
+        v            v
+   webhook      local notification
+   (adaptor)    (adaptor)
 ```
 
 ## Seams
@@ -93,10 +97,24 @@ producer (app / log pipeline)
 - **Sides:** operator, `event_hub` rule management.
 - **Direction:** inbound write, then internal read by the evaluation path.
 - **Transport:** HTTP, JSON body.
-- **Exchanged semantics:** three independent rule types, each with its own lifecycle: signal rules decide event creation, label rules attach labels, action rules select a channel. An action rule is the MVP's only behaviour kind; the wider product admits more kinds, and each new kind is a product decision rather than a configuration change.
+- **Exchanged semantics:** three independent rule types, each with its own lifecycle: signal rules decide event creation, label rules attach labels, action rules select a channel. An action rule selects a channel and nothing else; the channel's kind decides the behaviour, and the kind set is owned by the deployment rather than by the caller. See S-07.
 - **Error behavior:** an invalid rule is rejected and not stored. A stored rule takes effect for subsequent evaluations without a restart.
 - **Consistency:** rule changes are read at evaluation time. A rule update does not retroactively reclassify already stored events.
 - **Owner:** `event_hub`.
+
+### S-07 Event Hub to action adaptor
+
+- **Sides:** `event_hub` delivery path, an external adaptor process.
+- **Direction:** outbound, one-shot per action.
+- **Transport:** a child process spawned by Event Hub. One JSON object per line on stdin is the request; one JSON object per line on stdout is the response. stdout is the protocol channel and carries nothing else; diagnostics go to stderr and are never parsed as protocol.
+- **Exchanged semantics:** the request carries the action (`validate` at channel create and update, `execute` for one delivery attempt), a request identifier the adaptor must echo, the channel kind, name, and config, and for `execute` the delivery payload and a timeout. The response carries an `ok` / `retryable` / `reason` triple. The adaptor performs the action and validates its own config keys; it holds no authority beyond that one action.
+- **What must not cross:** caller identity, database access, and any authority beyond the single action. The adaptor receives no credentials of its own and no Event Hub configuration.
+- **Ownership of the boundary:** Event Hub owns which kinds exist, the child lifecycle, the timeout, the outcome classification, and the retry policy. The adaptor owns how the action is performed. Neither side may reach across this line: Event Hub never interprets an adaptor's config keys, and an adaptor never decides whether to retry.
+- **Error behavior:** a well-formed response is the commitment. A timeout is retryable, because a stalled destination recovers. A missing or non-executable binary is permanent, because it is a deployment error. No response, malformed JSON, a protocol-version mismatch, or a `request_id` mismatch is permanent, because the adaptor is broken rather than the destination. The `reason` is bounded in length and stored in the delivery record, so an adaptor must never put a credential in it.
+- **Process lifecycle:** the child runs in its own process group, because an adaptor may spawn its own children. On timeout or completion the whole group is killed, never just the direct child, or the adaptor's real work survives as an orphan. The response read is bounded in both time and bytes, so a chatty or hostile adaptor cannot grow the service's memory without bound.
+- **Compatibility rule:** the protocol version is stated on every message in both directions and a mismatch is rejected, so an adaptor built against a different contract fails loudly instead of silently answering a question it did not understand. Adding a field is additive; changing or removing one is a new protocol version.
+- **Failure isolation:** a missing adaptor degrades rather than blocking startup. The service still accepts events and serves the other kinds, and the failure is loud at channel creation and at delivery, never silent.
+- **Owner:** `event_hub` owns the protocol and the driver; each adaptor is owned by whoever maintains that kind.
 
 ## Invariants
 
@@ -114,7 +132,7 @@ producer (app / log pipeline)
 12. **Origin is a field, identity is not.** Every stored record carries explicit origin fields that survive storage. No stored record carries an identity field. Origin answers where data came from; identity answers who may read it, and the MVP stores only the former.
 13. **Event, labels, and action intent commit together.** An event row, its label rows, and the delivery rows its action rules selected are written in one transaction. If any of those writes fails the whole transaction rolls back and the submission is reported as a failure, consistent with the fail-closed default. A record that exists without the labels its rules assigned is never left behind, because a silently unlabelled audit record is worse than a retryable failure and makes label evaluation untrustworthy. A record that exists without the delivery rows its action rules selected is never left behind either, because the action would be silently lost while the audit trail looked complete. Both intake paths use this same transaction, so a directly submitted event and a signal-derived event cannot diverge.
 14. **Redaction happens on read, never on write.** Sensitive payload fields are masked in responses and preserved in storage, because an audit record must stay truthful. Redaction matches field names case-insensitively at any depth inside the payload, using a default list extended by configuration rather than replaced by it.
-15. **Behaviour kinds are a closed enumeration, and the MVP has exactly one.** An action rule selects a channel and nothing else; it never runs a caller-supplied script and never calls a caller-supplied arbitrary URL. Adding a behaviour kind is a product decision that requires an executor, a failure classification, and acceptance items, so it cannot be reached by configuration alone. The MVP's single kind is webhook notification. The concept and its stored identifiers share one spelling: the table is `action_rules`, the path is `/v1/action-rules`, and the delivery field is `action_rule_id`. The identifier prefix stays `arule_`, which is opaque to callers and reads as an abbreviation of "action rule".
+15. **Behaviour kinds are a closed enumeration owned by the deployment, not by the caller.** An action rule selects a channel and nothing else; it never runs a caller-supplied script and never calls a caller-supplied arbitrary URL. A kind is performed by an external adaptor process, but the set of kinds and the binary that performs each one is fixed at startup from a deployment manifest only the process owner can set. An API caller picks a *kind* and supplies *config*; it can never name a binary. This is what keeps the extension point from becoming a remote-code-execution entry point. Adding a kind is therefore a deployment change plus a product decision, never a configuration value an API caller can invent. The MVP ships two kinds: webhook notification and local message notification. The concept and its stored identifiers share one spelling: the table is `action_rules`, the path is `/v1/action-rules`, and the delivery field is `action_rule_id`. The identifier prefix stays `arule_`, which is opaque to callers and reads as an abbreviation of "action rule".
 
 ## Origin and identity
 

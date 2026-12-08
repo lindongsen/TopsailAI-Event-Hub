@@ -11,10 +11,12 @@ status: approved
 
 # event_hub MVP Acceptance Criteria
 
-Version 1.9. Date 2026-12-06. Status approved, and the basis for accepting the MVP implementation.
+Version 2.1. Date 2026-12-08. Status approved, and the basis for accepting the MVP implementation.
 
 Change log:
 
+- 2.1 closed the write-target axis of the adaptor boundary. Version 2.0 forbade a caller from naming a program, but a `local_notify` channel could still name the file the service appends to, which is the same class of defect by another route: any caller with channel-create permission could append chosen text to any file the service process can write. `config.path` is now a file name inside a deployment-configured directory, and an absolute path, a separator, a `..`, or a symlink is rejected. A35 was added, and the project issue `local-notify-caller-controlled-log-path` records the defect and its resolution.
+- 2.0 opened the behaviour kind set to deployment configuration. A kind is performed by an adaptor process that Event Hub drives from the command line, so adding a kind is a deployment change rather than a code change, while a caller still can never name a program: the kind-to-binary mapping lives in `EVENT_HUB_ACTION_ADAPTOR_MANIFEST`, never in an API field. D-2 now names both shipped kinds, `webhook` and `local_notify`; F9 and F10 were reworded to describe the mechanism rather than a closed enumeration; Contract gained seam S-07 for the adaptor boundary.
 - 1.9 collapsed the migration chain into a single `001_initial_schema.sql`. The project is unreleased and has no deployed database, so migrations 002, 003, and 004 were merged into 001 and deleted rather than kept as an upgrade path. A schema change is now applied by editing 001 and recreating a development database; there is no compatibility layer and no upgrade path from an older schema. Contract's "schema changes are additive" and "rule schema changes are additive" principles were removed for the same reason, and E8 now states that exactly one migration file exists.
 - 1.8 renamed the stored identifiers to match the concept: the table became `action_rules`, the path became `/v1/action-rules`, and the delivery field became `action_rule_id`, applied by migration 004 rather than by editing 001 so a freshly created database and a migrated one converge on the same schema. The identifier prefix stays `arule_`, which is opaque to callers and reads as an abbreviation of "action rule". Contract invariant 15, the API reference, the PRD, and the skill documentation were updated to state that the concept and its identifiers share one spelling.
 - 1.7 renamed the third rule type from alert rule to action rule, because the product is an event management service rather than an alerting system: an event is labelled, and a label triggers a behaviour. The MVP's only behaviour kind is webhook notification. Contract gained invariant 15, which states that behaviour kinds are a closed enumeration; D-2 became "MVP action kind"; A-5 and A21 through A24 were reworded; F9 and F10 were added to state that other behaviour kinds and caller-supplied scripts or URLs are explicitly not built.
@@ -64,7 +66,7 @@ The two paths meet at the label rules: whichever entry point an event came from,
 | ID | Decision | Conclusion | Impact |
 |---|---|---|---|
 | D-1 | Behaviour when an audit write fails | **fail-closed by default, configurable**. Business operations are rejected by default, and configuration may switch to allowing them while logging a degraded-mode entry | security first; business is affected during a database fault, and that cost is accepted deliberately |
-| D-2 | MVP action kind | **webhook only**. Email is deferred to the next version | a webhook can be verified for real locally; email depends on SMTP, which cannot be run here, and a mock is not valid evidence |
+| D-2 | Action kinds | **`webhook` and `local_notify`**, both performed by an external adaptor process. Email is deferred to the next version | both can be verified for real locally: a webhook against a local receiver, a local notification against a recorder command. Email depends on SMTP, which cannot be run here, and a mock is not valid evidence |
 | D-3 | Service name and port | **`event_hub` / `8005`** | 8003, 8004, 8098, and 5432 are already taken |
 | D-4 | Tenant model | **single tenant for the MVP, and identity is not persisted**. `external_id` is reserved at the API layer only, as the extension point for a future external account and permission system | avoids MVP complexity; the cost is that introducing isolation later needs one schema change, and that cost is accepted explicitly |
 | D-5 | Administrator role | **not introduced**. No bearer token, no `DATA_HUB_ADMIN_API_KEY`, no administrator skill | identity exists only as `x-external-user-id`; one API surface serves both routine submission and rule management |
@@ -179,6 +181,16 @@ Label query must actually be usable, not merely "labels are stored". The specifi
 | A29 | The origin fields are usable as query filters | filter by `source` and by `intake_path` separately | each returns only events from the matching origin |
 | A30 | A risk operation and an error log under the same `source` are distinguishable | submit through both entry points using the same `source` | the two events report different `intake_path` values and can be retrieved separately |
 
+#### A-7 Action adaptor boundary
+
+| ID | Criterion | How to verify | Expected |
+|---|---|---|---|
+| A31 | A delivery is performed by an external adaptor process, not by code inside the service | configure a `webhook` channel and a `local_notify` channel, submit a matching event for each, and observe the process list during delivery | a child process is spawned per attempt and exits after the attempt; the service binary itself performs no delivery transport |
+| A32 | A channel whose kind has no adaptor installed does not block startup or the rest of the service | start the service with a manifest that omits one kind, then create a channel of that kind and submit a matching event | the service starts and serves every other endpoint; the delivery is recorded as a failure with a reason naming the missing kind, and no other delivery is affected |
+| A33 | An adaptor that exceeds its time budget is killed together with its descendants | point a `webhook` channel at a receiver that accepts the connection and never responds, set a short delivery timeout, and submit a matching event | the delivery is recorded as a failure, and no adaptor process or descendant survives the timeout |
+| A34 | A caller cannot name a program through the API | attempt to create a channel whose `kind` names an arbitrary binary, and attempt to add a binary path to a channel `config` | both are rejected; the kind must be one the deployment configured, and no `config` key selects a program |
+| A35 | A caller cannot choose where the service writes through the API | create a `local_notify` channel whose `config.path` is an absolute path, a path containing a separator, a name containing `..`, or a symlink to a file outside the log directory | every case is rejected at channel creation with a reason naming `config.path`; no file outside the deployment-configured log directory is created or modified |
+
 ### Group B: reliability
 
 | ID | Criterion | How to verify | Expected |
@@ -227,15 +239,15 @@ The MVP does not implement the following. **If any of it appears in the MVP, sco
 | ID | Not built | Reason |
 |---|---|---|
 | F1 | Web UI | not required for the MVP, and the API is enough to verify the chain |
-| F2 | WeChat and DingTalk channels | the MVP is webhook only; channel breadth comes later through Apprise or Alertmanager |
+| F2 | WeChat and DingTalk channels | this version ships `webhook` and `local_notify`; channel breadth comes later through Apprise or Alertmanager |
 | F3 | Event hash chain and tamper-evident storage | the compliance requirement is unconfirmed, so it is not built yet |
 | F4 | Multi-tenant isolation and permission policy | per D-4 identity is not persisted, and every caller in the MVP shares one event pool; `x-external-user-id` is only a reservation for a future external account and permission system |
 | F5 | HA, clustering, and leader election | a single instance is enough to verify the chain |
 | F6 | Event replay | not required for the MVP |
 | F7 | CEL expression rules | the MVP uses JSON conditions, and CEL is a later upgrade path |
 | F8 | Alert silencing, inhibition, and grouping | that is Alertmanager's job, and the MVP does not rebuild it |
-| F9 | Behaviour kinds other than webhook notification | the MVP's action rule selects a channel and nothing else. Automatic rollback, automatic blocking, and ticket creation each need their own executor, failure classification, and acceptance items, so each is a product decision rather than a configuration change |
-| F10 | A caller-supplied script or an arbitrary caller-supplied URL as a behaviour | allowing either turns the service into a remote code execution entry point or a general HTTP client that can probe an internal network. Behaviour kinds are a closed enumeration, so neither is reachable |
+| F9 | Behaviour kinds other than notification | the action rule selects a channel and nothing else. Automatic rollback, automatic blocking, and ticket creation each need their own adaptor, failure classification, and acceptance items, so each is a product decision rather than a configuration change |
+| F10 | A caller-supplied script or an arbitrary caller-supplied URL as a behaviour | allowing either turns the service into a remote code execution entry point or a general HTTP client that can probe an internal network. A kind is performed by an adaptor binary the deployment configured, and no API field can name a binary, so neither is reachable |
 
 ## How acceptance is executed
 

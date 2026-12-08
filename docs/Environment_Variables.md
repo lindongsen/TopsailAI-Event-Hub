@@ -78,10 +78,27 @@ EVENT_HUB_DATABASE_DSN=/var/lib/event_hub/event_hub.db
 |---|---|---|---|
 | `EVENT_HUB_DELIVERY_MAX_ATTEMPTS` | No | `5` | Attempt budget for one delivery. A row that reaches the budget becomes `dead` and is kept as evidence that the notification was never delivered. Must be positive. |
 | `EVENT_HUB_DELIVERY_BACKOFF_BASE_MS` | No | `1000` | Wait before the second attempt in milliseconds. Later attempts double the wait. Must be positive. |
-| `EVENT_HUB_DELIVERY_TIMEOUT_SECONDS` | No | `10` | Upper bound for one HTTP attempt. A destination that accepts the connection and then stalls must not hold a worker slot forever. Must be positive. |
+| `EVENT_HUB_DELIVERY_TIMEOUT_SECONDS` | No | `10` | Upper bound for one action attempt. A destination that accepts the connection and then stalls must not hold a worker slot forever. The budget bounds the adaptor process as well, because it belongs to the deployment rather than to one transport. Must be positive. |
 | `EVENT_HUB_DELIVERY_POLL_INTERVAL_MS` | No | `1000` | How often the worker looks for pending deliveries, in milliseconds. Must be positive. |
+| `EVENT_HUB_ACTION_ADAPTOR_MANIFEST` | No | Empty | Path to a JSON document mapping a channel kind to the adaptor binary that performs it, for example `{"webhook": "/opt/bin/event-hub-adaptor-webhook"}`. This is deployment configuration and never an API field: a kind-to-binary mapping a request could set would make the service a remote-code-execution entry point. Only the process owner can write the file. When empty, each shipped kind is resolved to `event-hub-adaptor-<kind>` next to the service binary and then on `PATH`, so a plain build needs no configuration. A kind named here overrides the default resolution. An unparseable document or a kind with no binary is reported as a startup warning rather than refusing startup, so one missing optional binary cannot take down a working deployment; channels of that kind are rejected at creation and at delivery. |
 
 The worker runs inside the service process and is stopped through the same shutdown path as the HTTP server, so a restart leaves no orphan process behind.
+
+Each action is performed by an external adaptor process, one child per action,
+driven over stdin and stdout. The child runs in its own process group and the
+whole group is killed once the response is read or the attempt times out, so an
+adaptor that spawns its own helpers cannot leave an orphan behind. See
+`Contract.md` seam S-07 for the boundary and `docs/API.md` for the channel kinds.
+
+## Action adaptor configuration
+
+Each adaptor is an independent program with its own configuration. The variables
+below are read by the adaptor process, not by the service, so they belong to the
+deployment that installs the adaptor.
+
+| Variable | Adaptor | Required | Default | Description |
+|---|---|---|---|---|
+| `EVENT_HUB_LOCAL_NOTIFY_LOG_DIR` | `local_notify` | No | `/tmp` | Directory the `log` notifier appends to. Must be an absolute path; a relative value refuses startup, because a relative directory would resolve against whatever working directory the service happened to start with. A channel may only choose a file name inside this directory, never the directory itself: a channel that could name a path would let any caller with channel-create permission append chosen text to any file the service can write. See the project issue `local-notify-caller-controlled-log-path`. |
 
 ## Logging
 

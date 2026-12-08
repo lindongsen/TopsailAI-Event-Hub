@@ -4,9 +4,9 @@ description: |
   Operate the event_hub event management service for a single caller identity.
   Stores CloudEvents-shaped audit records, promotes raw log signals into events
   through signal rules, classifies events with label rules, and triggers a
-  configured action on matching events through action rules. In the MVP the only
-  action kind is a webhook notification, and the delivery outcome of every
-  notification is recorded.
+  configured action on matching events through action rules. Two action kinds
+  ship today, a webhook notification and a local message notification, and the
+  delivery outcome of every notification is recorded.
 
   Use this skill whenever a task involves recording an audit event, ingesting a
   log signal, defining or editing a rule, wiring an action destination, or checking
@@ -101,13 +101,13 @@ config:
 
 This skill gives an AI agent user-scoped access to the `event_hub` REST API. It
 covers the whole business surface: audit event intake, signal promotion, label
-rules, action rules, webhook channels, and delivery inspection.
+rules, action rules, notification channels, and delivery inspection.
 
 `event_hub` is an event management service. It stores what happened, decides
 which occurrences deserve an action, and records whether that action reached its
-destination. In the MVP the only action kind is a webhook notification. It is not
-a log store and not a metrics system: it keeps structured records that an operator
-can query later and prove.
+destination. Two action kinds ship today, a webhook notification and a local
+message notification. It is not a log store and not a metrics system: it keeps
+structured records that an operator can query later and prove.
 
 ## API Base URL
 
@@ -167,9 +167,10 @@ sent, rather than an unexplained `401`.
 
 ### Channels and action rules
 
-- Manage webhook channels.
-- Manage action rules that trigger a behaviour on a matching event. In the MVP the
-  only behaviour kind is a webhook notification, so an action rule selects a channel.
+- Manage notification channels. A channel names a kind, either `webhook` or
+  `local_notify`, plus the configuration that kind requires.
+- Manage action rules that trigger a behaviour on a matching event. An action rule
+  selects a channel, and the channel's kind decides the behaviour.
 - An action rule may match on labels through `label.<key>`; a signal rule and a
   label rule may not.
 

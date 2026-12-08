@@ -117,7 +117,7 @@ func TestSignalSubmitDoesNotCountUnmatchedSignal(t *testing.T) {
 // attempt and one delivered outcome.
 func TestRunOnceCountsAttemptAndDelivered(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 	recorder := &fakeRecorder{}
 
 	_, err := deliveryService(store, sender, 5).WithMetrics(recorder).RunOnce(context.Background())
@@ -131,7 +131,7 @@ func TestRunOnceCountsAttemptAndDelivered(t *testing.T) {
 // the attempt but no terminal status, because the delivery is still pending.
 func TestRunOnceCountsAttemptWithoutTerminalStatus(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Retryable: true, Reason: "status 500"}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Retryable: true, Reason: "status 500"}}
 	recorder := &fakeRecorder{}
 
 	_, err := deliveryService(store, sender, 5).WithMetrics(recorder).RunOnce(context.Background())
@@ -146,7 +146,7 @@ func TestRunOnceCountsAttemptWithoutTerminalStatus(t *testing.T) {
 // and one dead outcome.
 func TestRunOnceCountsDeadDelivery(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Retryable: false, Reason: "status 400"}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Retryable: false, Reason: "status 400"}}
 	recorder := &fakeRecorder{}
 
 	_, err := deliveryService(store, sender, 5).WithMetrics(recorder).RunOnce(context.Background())
@@ -163,7 +163,7 @@ func TestRunOnceCountsDeadDelivery(t *testing.T) {
 // the attempt rate would chase a destination that was never contacted.
 func TestRunOnceDoesNotCountAttemptWhenEventIsMissing(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 	recorder := &fakeRecorder{}
 
 	service := services.NewDeliveryService(
@@ -204,7 +204,7 @@ func TestRecorderErrorDoesNotFailSubmission(t *testing.T) {
 // turns a recorded delivery status into a reported failure.
 func TestRecorderErrorDoesNotFailDelivery(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 	recorder := &fakeRecorder{deliveryErr: errors.New("unknown status")}
 
 	attempted, err := deliveryService(store, sender, 5).WithMetrics(recorder).RunOnce(context.Background())

@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"event_hub/src/models"
-	"event_hub/src/services"
 	"event_hub/src/worker"
 )
 
@@ -17,7 +16,7 @@ import (
 // of waiting one full interval, so a backlog left by a previous run is not delayed.
 func TestWorkerDrainsOnStart(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 	service := deliveryService(store, sender, 5)
 
 	deliveryWorker := worker.NewDeliveryWorker(service, time.Hour)
@@ -86,7 +85,7 @@ func TestWorkerStopWithoutStartIsSafe(t *testing.T) {
 // loop, because two loops would compete for the same rows and could deliver twice.
 func TestWorkerStartTwiceRunsOneLoop(t *testing.T) {
 	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
-	sender := &fakeSender{outcome: services.DeliveryOutcome{Delivered: true}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true}}
 	service := deliveryService(store, sender, 5)
 
 	deliveryWorker := worker.NewDeliveryWorker(service, time.Hour)

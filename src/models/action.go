@@ -4,19 +4,30 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"strings"
 )
 
-// Channel kinds. The MVP supports one kind on purpose: a channel that cannot be
-// verified end to end is a promise the service cannot keep, so email and chat
-// channels are excluded until they can be tested against a real endpoint.
+// Channel kinds.
+//
+// The kind is the name of an action adaptor, not a behaviour the service
+// implements. Event Hub ships two, `webhook` and `local_notify`, and the manifest
+// can register any other kind, so adding a third is a deployment change rather
+// than a code change.
+//
+// The service deliberately hardcodes no kind-specific rule. A kind whose binary
+// is missing is rejected at channel creation, which is what keeps the list open
+// without letting a channel be stored that could never deliver.
 const (
-	ChannelKindWebhook = "webhook"
+	ChannelKindWebhook     = "webhook"
+	ChannelKindLocalNotify = "local_notify"
 )
 
 // ChannelConfigURL is the configuration key holding the destination of a webhook
 // channel.
+//
+// It is a webhook-specific key. The service does not validate it: the webhook
+// adaptor owns that rule, so a kind-specific requirement never has to be added to
+// the service.
 const ChannelConfigURL = "url"
 
 // Channel is a destination an action can be delivered to.
@@ -35,32 +46,21 @@ type Channel struct {
 	UpdateAtMs int64             `json:"update_at_ms"`
 }
 
-// Validate rejects a channel that could not be delivered to.
+// Validate rejects a channel that is not shaped like a channel.
 //
-// The destination is checked at configuration time rather than at delivery time,
-// because a malformed address discovered during an incident is discovered too
-// late: the action that mattered is already lost.
+// It checks only what every kind has in common: a name and a kind. The
+// kind-specific rules belong to the adaptor that owns the kind, and the service
+// asks the adaptor through the router at channel create and update.
+//
+// Keeping the kind-specific rules out of the service is what makes the kind list
+// open. A service that hardcoded "webhook needs a URL" could not accept a new
+// kind without a code change, which is exactly the coupling this seam removes.
 func (c *Channel) Validate() error {
 	if strings.TrimSpace(c.Name) == "" {
 		return fmt.Errorf("name is required")
 	}
-	if c.Kind != ChannelKindWebhook {
-		return fmt.Errorf("kind must be %q", ChannelKindWebhook)
-	}
-
-	destination := strings.TrimSpace(c.Config[ChannelConfigURL])
-	if destination == "" {
-		return fmt.Errorf("config.%s is required", ChannelConfigURL)
-	}
-	parsed, err := url.Parse(destination)
-	if err != nil {
-		return fmt.Errorf("config.%s is not a valid URL: %w", ChannelConfigURL, err)
-	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return fmt.Errorf("config.%s must use http or https", ChannelConfigURL)
-	}
-	if strings.TrimSpace(parsed.Host) == "" {
-		return fmt.Errorf("config.%s must include a host", ChannelConfigURL)
+	if strings.TrimSpace(c.Kind) == "" {
+		return fmt.Errorf("kind is required")
 	}
 	return nil
 }
