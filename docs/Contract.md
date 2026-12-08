@@ -115,6 +115,7 @@ producer (app / log pipeline)
 - **Compatibility rule:** the protocol version is stated on every message in both directions and a mismatch is rejected, so an adaptor built against a different contract fails loudly instead of silently answering a question it did not understand. Adding a field is additive; changing or removing one is a new protocol version.
 - **Failure isolation:** a missing adaptor degrades rather than blocking startup. The service still accepts events and serves the other kinds, and the failure is loud at channel creation and at delivery, never silent.
 - **Owner:** `event_hub` owns the protocol and the driver; each adaptor is owned by whoever maintains that kind.
+- **Specification:** the complete wire contract, including the request and response schemas, framing rules, bounds, outcome classification, naming convention, manifest grammar, and a guide for writing a new adaptor, is defined in `docs/Protocol.md`. That document is the authoritative specification for anyone implementing a new adaptor.
 
 ## Invariants
 
