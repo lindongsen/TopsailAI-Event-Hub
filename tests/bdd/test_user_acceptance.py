@@ -26,7 +26,6 @@ import urllib.parse
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
-
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
@@ -37,7 +36,7 @@ from support.receiver import Receiver
 scenarios("features/producer_submission.feature")
 scenarios("features/operator_rules.feature")
 scenarios("features/consumer_queries.feature")
-
+scenarios("features/adaptor_seam.feature")
 
 @dataclass
 class World:
@@ -377,6 +376,9 @@ def delivery_delivered(world: World) -> None:
     The status column alone is not evidence: it records what the sender decided,
     not what the destination received. The receiver is owned by this scenario, so
     the step can assert the request arrived and that its body names the event.
+
+    For local_notify channels, there is no receiver to assert on, so the step
+    only checks that the delivery reached the delivered state.
     """
     deadline = time.time() + 20
     while time.time() < deadline:
@@ -388,10 +390,11 @@ def delivery_delivered(world: World) -> None:
         rows = deliveries_for(world, world.event_id)
         pytest.fail(f"delivery did not reach delivered: {rows}")
 
-    assert world.receiver is not None, "the scenario created no receiver"
-    assert world.receiver.wait_for(1, timeout=5.0), "the receiver saw no request"
-    body = world.receiver.bodies()[0]
-    assert body["event_id"] == world.event_id, body
+    # Only assert on the receiver if one was created (webhook channels).
+    if world.receiver is not None:
+        assert world.receiver.wait_for(1, timeout=5.0), "the receiver saw no request"
+        body = world.receiver.bodies()[0]
+        assert body["event_id"] == world.event_id, body
 
 
 @then("no delivery is recorded for that event")
@@ -435,6 +438,59 @@ def no_event_stored(world: World) -> None:
     assert rows == [], rows
 
 
+# --- adaptor seam ---------------------------------------------------------
+
+
+@given("a local_notify channel using the log notifier")
+def local_notify_channel(world: World) -> None:
+    """Create a local_notify channel using the log notifier."""
+    body = {
+        "name": world.name("bdd-local-notify"),
+        "kind": "local_notify",
+        "config": {"notifier": "log"},
+    }
+    response = world.client.post("/v1/channels", body)
+    assert response.code == 0, response.body
+    world.created_names.append(("channels", body["name"]))
+    world.channel_id = response.data["channel_id"]
+
+
+@when(parsers.parse('I create a channel of kind "{kind}"'))
+def create_channel_of_kind(world: World, kind: str) -> None:
+    """Create a channel of the given kind, expecting rejection."""
+    body = {
+        "name": world.name("bdd-unknown-kind"),
+        "kind": kind,
+        "config": {},
+    }
+    world.response = world.client.post("/v1/channels", body)
+
+
+@when("I create a webhook channel with an invalid URL")
+def create_webhook_with_invalid_url(world: World) -> None:
+    """Create a webhook channel with an invalid URL, expecting rejection."""
+    body = {
+        "name": world.name("bdd-invalid-url"),
+        "kind": "webhook",
+        "config": {"url": "not-a-valid-url"},
+    }
+    world.response = world.client.post("/v1/channels", body)
+
+
+@then("the API rejects the channel with a clear error")
+def channel_rejected(world: World) -> None:
+    """Assert the channel creation was rejected with a clear error."""
+    assert world.response.status == 400, world.response.status
+    assert world.response.code != 0, world.response.body
+    assert world.response.message, "the error message must not be empty"
+
+
+@then("the delivery reports one attempt")
+def delivery_reports_one_attempt(world: World) -> None:
+    """Assert the delivery row reports exactly one attempt."""
+    rows = deliveries_for(world, world.event_id)
+    assert rows, rows
+    assert rows[0]["attempts"] == 1, rows[0]
 # --- consumer queries ----------------------------------------------------
 
 
