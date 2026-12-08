@@ -152,7 +152,7 @@ def test_channel_rejects_an_unusable_definition(client, run_source: str) -> None
         {"name": name, "kind": "email", "config": {"url": "https://x.example.com"}},
     )
     assert unsupported_kind.status == 400
-    assert unsupported_kind.code == 1001
+    assert unsupported_kind.code == 1007
 
     missing_name = client.post(
         "/v1/channels", {"kind": "webhook", "config": {"url": "https://x.example.com"}}
