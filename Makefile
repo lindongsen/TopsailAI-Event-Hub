@@ -16,7 +16,47 @@ TEST_DATABASE_DRIVER ?= postgres
 # under .tmp so a test artifact never lands in the source tree.
 SQLITE_TEST_DSN ?= $(CURDIR)/.tmp/test-sqlite/event_hub.db
 
-.PHONY: build build-adaptors test test-coverage test-integration test-integration-sqlite test-bdd test-bdd-sqlite lint run clean
+# ---------------------------------------------------------------------------
+# Version
+# ---------------------------------------------------------------------------
+# VERSION holds the bare product version, 0.x.y, and is the single source of
+# truth. Nothing else stores a version: the binary receives it through a linker
+# flag at build time, so the constant exists only in the built artifact and
+# cannot drift from the file a human edits.
+#
+# The derivation itself lives in scripts/version.sh, not in this Makefile. The
+# release guard and the tests call the same script, so there is one
+# implementation of "what is the version" rather than three that agree today.
+#
+# Every value below is locked with `override`. Without it a caller could run
+# `make build BASE_VERSION=9.9.9` and produce a binary that reports a version no
+# release ever had. A guard that compares a caller-supplied value against itself
+# proves nothing; these values are derived here and cannot be overridden from the
+# command line.
+override BASE_VERSION := $(shell $(CURDIR)/scripts/version.sh base 2>/dev/null)
+override DEV_VERSION := $(shell $(CURDIR)/scripts/version.sh dev 2>/dev/null)
+
+# The commit facts are read here a second time, independently of the script, so
+# the guard below compares two derivations rather than one value against itself.
+override COMMIT_TIME := $(shell TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD 2>/dev/null)
+override COMMIT_SHORT := $(shell git rev-parse --short HEAD 2>/dev/null)
+override EXPECTED_VERSION := $(BASE_VERSION)-0.dev$(COMMIT_TIME).$(COMMIT_SHORT)
+
+# The version the binary reports. It is the base product version, never the
+# development stamp: the stamp is packaging metadata, and a binary that claimed
+# it would report a version that no release declares. For this project the
+# development and release builds are byte-identical, and the annotated tag is
+# what distinguishes them.
+override BINARY_VERSION := $(BASE_VERSION)
+
+# There is no VERSION_SCHEME and no REVISION here, and that is deliberate. Both
+# exist to number a Debian package: the scheme selects between a development and
+# a release package version, and the revision counts packagings of one upstream
+# version. Event Hub ships a container image and a static binary, with no deb,
+# no installer and no service unit, so a revision would be a validated and
+# printed value that nothing consumes. They arrive with the first real package.
+
+.PHONY: build build-adaptors test test-coverage test-integration test-integration-sqlite test-bdd test-bdd-sqlite lint run clean version check-version check-release release
 
 # Build the service binary and the action adaptors it drives. CGO is disabled so
 # the artifacts are static binaries that run identically in a container and on a
@@ -26,8 +66,77 @@ SQLITE_TEST_DSN ?= $(CURDIR)/.tmp/test-sqlite/event_hub.db
 # The adaptors are built with the service because the service resolves a channel
 # kind to a binary named after that kind in its own directory. A build that
 # produced only the service would start cleanly and then reject every channel.
+#
+# The version reaches the binary through a linker flag, so `src/routes.Version`
+# keeps its "dev" default in source and the built artifact reports the value from
+# VERSION. A build that skipped the flag would report "dev", which is why the
+# contract test asserts the injected value rather than the source default.
 build: build-adaptors
-	CGO_ENABLED=0 go build -o bin/event_hub ./cmd
+	CGO_ENABLED=0 go build -ldflags "-X event_hub/src/routes.Version=$(BINARY_VERSION)" -o bin/event_hub ./cmd
+
+# Print the version this checkout would build, and the development stamp derived
+# from the commit. The stamp is printed rather than injected: it is packaging
+# metadata, and this project has no package to carry it. Printing it keeps the
+# derivation verifiable and lets a future packager adopt it unchanged.
+version:
+	@echo "base:    $(BASE_VERSION)"
+	@echo "dev:     $(DEV_VERSION)"
+	@echo "binary:  $(BINARY_VERSION)"
+	@echo "commit:  $(COMMIT_SHORT)"
+	@echo "built:   $(COMMIT_TIME)"
+
+# Verify the derivation against an independent one. The script derives the
+# development version; this target derives it again from the commit facts read
+# directly by make. Comparing two derivations catches a script that has drifted,
+# which comparing a value against itself never would.
+check-version:
+	@if [ -z "$(BASE_VERSION)" ]; then \
+		echo "VERSION is missing or invalid; run $(CURDIR)/scripts/version.sh check" >&2; \
+		exit 1; \
+	fi
+	@if [ "$(DEV_VERSION)" != "$(EXPECTED_VERSION)" ]; then \
+		echo "version derivation disagrees:" >&2; \
+		echo "  script: $(DEV_VERSION)" >&2; \
+		echo "  make:   $(EXPECTED_VERSION)" >&2; \
+		exit 1; \
+	fi
+	@echo "version derivation agrees: $(DEV_VERSION)"
+
+# Run the release preconditions without releasing anything. This is the second
+# rehearsal: it reports the same verdict `make release` would, and it creates no
+# tag and pushes nothing.
+check-release:
+	@$(CURDIR)/scripts/check-release.sh
+
+# Release this version: create the annotated tag v<VERSION> and push it.
+#
+# This is the only release entry point. There is no RELEASE=1 flag on `build`,
+# because a flag set on one target and forgotten on another produces a release
+# artifact beside a development one.
+#
+# The tag and the push each sit on their own recipe line with no `$(MAKE)`
+# anywhere on it. A recipe line containing `$(MAKE)` really executes under
+# `make -n`, so a line that both recursed and tagged would create a tag during a
+# rehearsal. Measured on this host with GNU Make 4.2.1: `$(MAKE) -C sub build`
+# alone inherits -n and only prints, while `$(MAKE) -C sub build && echo x > f`
+# runs the whole line and created the file.
+#
+# The build runs before the tag so a tag never points at a commit whose artifact
+# was not produced. The guard runs first so a refusal happens before any work.
+release:
+	@$(CURDIR)/scripts/check-release.sh
+	@echo "releasing $(BASE_VERSION) as tag v$(BASE_VERSION)"
+	@$(MAKE) build
+	@echo "tagging v$(BASE_VERSION)"
+	git tag -a "v$(BASE_VERSION)" -m "release $(BASE_VERSION)"
+	@echo "pushing tag v$(BASE_VERSION)"
+	git push origin "v$(BASE_VERSION)"
+	@echo "verifying the pushed tag"
+	@test -n "$$(git ls-remote --tags origin "refs/tags/v$(BASE_VERSION)^{}")" || { \
+		echo "tag v$(BASE_VERSION) is not on origin after the push" >&2; \
+		exit 1; \
+	}
+	@echo "released v$(BASE_VERSION)"
 
 # Build one binary per action adaptor.
 #
