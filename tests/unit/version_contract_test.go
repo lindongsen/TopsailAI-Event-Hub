@@ -429,10 +429,11 @@ func TestBuiltBinaryReportsTheInjectedVersion(t *testing.T) {
 	}
 
 	root := repoRoot(t)
-	workDir := filepath.Join(root, ".tmp", "version-contract-test")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatalf("create work directory: %v", err)
-	}
+	// t.TempDir is removed by the test framework when the test ends. A fixed
+	// directory under the repository would leave a 33 MB binary and a database
+	// behind on every run, which is exactly the unbounded growth the project
+	// forbids.
+	workDir := t.TempDir()
 
 	binary := filepath.Join(workDir, "event_hub")
 	rawBase, err := os.ReadFile(filepath.Join(root, "VERSION"))
