@@ -413,3 +413,29 @@ content = "[safe]\n\tdirectory = *\n"
 type = "tmpfs"
 dst = "/tmp"
 size = 1073741824
+
+# --- cluster CLI, read-only ---
+#
+# An agent dispatched by the Agent Cluster reports back with
+# `agent-cluster-cli btw`, so the binary must be reachable inside the sandbox.
+# Without this mount /opt holds only the repository path chain, the CLI is
+# absent, and a finished agent cannot deliver its report at all.
+[[mount]]
+type = "bind"
+src = "/opt/agent-cluster"
+dst = "/opt/agent-cluster"
+read_only = true
+
+# The CLI reads its Server profile and token from
+# $HOME/.topsailai/.topsailai_agent_cluster.env, and this template rewrites HOME
+# to /sandbox-home so git reads the safe.directory override. The credential file
+# is therefore invisible at the path the CLI looks in, and every request fails
+# with a bare 404 that reads like a server fault. Mounting the agent home at the
+# sandbox home makes the file visible where the CLI expects it. Read-only: the
+# CLI only reads it, and a writable second bind of the same tree would let the
+# confined process rewrite the host's credential file.
+[[mount]]
+type = "bind"
+src = "@TOPSAILAI_HOME@"
+dst = "/sandbox-home/.topsailai"
+read_only = true
