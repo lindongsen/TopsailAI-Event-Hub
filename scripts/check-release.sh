@@ -63,12 +63,18 @@ if [ "$head_version" != "$base" ]; then
 fi
 
 # 4. The tag must not already exist, locally or on the remote. A tag is never
-#    moved, so an existing tag means this version was already released. The
-#    remote is checked as well because a local-only check would pass on a fresh
-#    clone of a repository that has already released.
+#    moved, so an existing tag means this version was already released. Check if
+#    it points to HEAD (idempotent skip) or a different commit (refuse).
 tag="v$base"
 if git -C "$repo_root" rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1; then
-    fail "tag $tag already exists locally; a released version is never retagged, ship a new version instead"
+    tag_commit=$(git -C "$repo_root" rev-list -n1 "$tag")
+    head_commit=$(git -C "$repo_root" rev-parse HEAD)
+    if [ "$tag_commit" = "$head_commit" ]; then
+        echo "tag $tag already points at HEAD; nothing to release"
+        exit 0
+    else
+        fail "tag $tag exists but points at $tag_commit, not HEAD ($head_commit); a tag is never moved or duplicated, ship a new version instead"
+    fi
 fi
 
 if remote_tags=$(git -C "$repo_root" ls-remote --tags origin "refs/tags/$tag" 2>/dev/null); then
