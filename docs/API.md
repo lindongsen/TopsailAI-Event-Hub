@@ -722,9 +722,9 @@ Response `404` with code `1003` when no rule has that identifier.
 
 A channel is a delivery destination. It is a separate resource from an action rule so that one address change is a single edit rather than an edit to every rule that uses it.
 
-A channel kind names the adaptor that performs the action. `event_hub` ships two: `webhook`, which posts the event to an HTTP endpoint, and `local_notify`, which raises a message on the host running the service. The kind set is not fixed in the service: a deployment can name any kind in its adaptor manifest, and the service will drive whatever binary that manifest points at. What a caller can never do is name a binary. The kind-to-binary mapping is deployment configuration, so the extension point cannot become a remote-code-execution entry point. See `Contract.md` seam S-07.
+A channel kind names the adaptor that performs the action. `event_hub` ships three: `webhook`, which posts the event to an HTTP endpoint; `local_notify`, which raises a message on the host running the service; and `script`, which runs one executable file the deployment placed in its script directory. The kind set is not fixed in the service: a deployment can name any kind in its adaptor manifest, and the service will drive whatever binary that manifest points at. What a caller can never do is name a binary. The kind-to-binary mapping is deployment configuration, so the extension point cannot become a remote-code-execution entry point. See `Contract.md` seam S-07.
 
-A channel kind that cannot be verified end to end is a promise the service cannot keep, so email and chat kinds are deliberately absent.
+A channel kind that cannot be verified end to end is a promise the service cannot keep, so email and chat kinds are deliberately absent. A deployment that wants them can add a script that sends the mail or the chat message and name it through the `script` kind, because what a script does is the deployment's business, not the service's.
 
 ### Channel object
 
@@ -732,7 +732,7 @@ A channel kind that cannot be verified end to end is a promise the service canno
 |---|---|---|
 | `channel_id` | string | Identifier, prefixed `chan_`. |
 | `name` | string | Operator-facing name. Required, non-empty. |
-| `kind` | string | Delivery kind. `webhook` and `local_notify` are shipped; a deployment may add more through its adaptor manifest. |
+| `kind` | string | Delivery kind. `webhook`, `local_notify`, and `script` are shipped; a deployment may add more through its adaptor manifest. |
 | `config` | object | Kind-specific settings, validated by the adaptor that performs the kind. |
 | `enabled` | boolean | Whether the channel may be used. Defaults to `true` when omitted. |
 | `create_at_ms` | int64 | Creation time in milliseconds. |
@@ -747,6 +747,11 @@ Each kind defines its own configuration keys, and the adaptor that performs the 
 | `local_notify` | `path` | Optional. The file name the `log` notifier appends to, inside the directory the deployment configures through `EVENT_HUB_LOCAL_NOTIFY_LOG_DIR`. An absolute path, a path containing a separator, a name containing `..`, and a symlink are all rejected, because a channel that could name a path would let any caller with channel-create permission append chosen text to any file the service can write. |
 | `local_notify` | `title` | Optional. The message title. Defaults to the event type. |
 | `local_notify` | `timeout_seconds` | Optional. Per-channel bound on one attempt, capped by the deployment timeout. |
+| `script` | `script` | Required. The bare file name of an executable script inside the directory the deployment configures through `EVENT_HUB_SCRIPT_DIR`. An absolute path, a path containing a separator, a name containing `..`, a symlink, and a file that is not executable are all rejected, because a channel that could name a path would let any caller with channel-create permission run any program the service can run. |
+| `script` | `args` | Optional. A JSON array of strings, supplied as a string because every channel `config` value is a string, for example `"args": "[\"--flag\",\"value\"]"`. At most 32 entries, each at most 4096 bytes. The entries become argv verbatim; no shell parses them. |
+| `script` | `timeout_seconds` | Optional. Per-channel bound on one attempt, capped by the deployment timeout. Defaults to 10 seconds and may not exceed 5 minutes. |
+
+A `script` delivery runs the named file as a child process in its own process group and writes one JSON object to the script's stdin describing the delivery: `delivery_id`, `event_id`, `action_rule_id`, `channel_id`, `attempt`, `source`, `type`, and the event's `labels` as an array of `{key, value}`. The same identifiers are exported as `EVENT_HUB_DELIVERY_ID`, `EVENT_HUB_EVENT_ID`, `EVENT_HUB_ACTION_RULE_ID`, `EVENT_HUB_CHANNEL_ID`, `EVENT_HUB_ATTEMPT`, `EVENT_HUB_SOURCE`, and `EVENT_HUB_TYPE`, for scripts that read the environment instead of stdin. Exit status 0 means the delivery succeeded and the delivery reaches `delivered`. A non-zero exit is permanent, because the script made a decision, so `last_error` carries the exit status and the tail of the script's output, and the delivery reaches `dead`. Exceeding the time budget is retryable, and the whole process group is killed, never just the direct child.
 
 Configuration is validated when the channel is stored, not when a delivery is attempted: discovering a malformed address during an incident is too late, because the notification that mattered is already lost. The service asks the adaptor to validate, so a kind-specific rule is stated once, in the adaptor that enforces it, rather than duplicated in the service.
 
@@ -820,7 +825,7 @@ Response `201`:
 
 Response `400` with code `1001` for a malformed body or a missing `name`. Response `400` with code `1007` when `kind` is empty; a non-empty kind the deployment has no adaptor for is reported through the adaptor reason below rather than rejected here, so the service does not need to know the kind list to store a channel.
 
-Response `400` with code `1007` when the channel configuration is unusable. The message carries the reason the adaptor reported, for example a `webhook` channel whose `config.url` is missing, has a scheme other than `http` or `https`, or has an empty host, or a `local_notify` channel whose `config.notifier` is missing or is not one of `desktop`, `wall`, `log`.
+Response `400` with code `1007` when the channel configuration is unusable. The message carries the reason the adaptor reported, for example a `webhook` channel whose `config.url` is missing, has a scheme other than `http` or `https`, or has an empty host, a `local_notify` channel whose `config.notifier` is missing or is not one of `desktop`, `wall`, `log`, or a `script` channel whose `config.script` is an absolute path, contains a separator or `..`, is a symlink, or names a file that is missing or not executable.
 
 ### GET /v1/channels/{id}
 

@@ -10,9 +10,9 @@ import (
 // Channel kinds.
 //
 // The kind is the name of an action adaptor, not a behaviour the service
-// implements. Event Hub ships two, `webhook` and `local_notify`, and the manifest
-// can register any other kind, so adding a third is a deployment change rather
-// than a code change.
+// implements. Event Hub ships three, `webhook`, `local_notify`, and `script`, and
+// the manifest can register any other kind, so adding a fourth is a deployment
+// change rather than a code change.
 //
 // The service deliberately hardcodes no kind-specific rule. A kind whose binary
 // is missing is rejected at channel creation, which is what keeps the list open
@@ -20,6 +20,7 @@ import (
 const (
 	ChannelKindWebhook     = "webhook"
 	ChannelKindLocalNotify = "local_notify"
+	ChannelKindScript      = "script"
 )
 
 // ChannelConfigURL is the configuration key holding the destination of a webhook

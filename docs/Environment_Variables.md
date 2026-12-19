@@ -99,6 +99,7 @@ deployment that installs the adaptor.
 | Variable | Adaptor | Required | Default | Description |
 |---|---|---|---|---|
 | `EVENT_HUB_LOCAL_NOTIFY_LOG_DIR` | `local_notify` | No | `/tmp` | Directory the `log` notifier appends to. Must be an absolute path; a relative value refuses startup, because a relative directory would resolve against whatever working directory the service happened to start with. A channel may only choose a file name inside this directory, never the directory itself: a channel that could name a path would let any caller with channel-create permission append chosen text to any file the service can write. See the project issue `local-notify-caller-controlled-log-path`. |
+| `EVENT_HUB_SCRIPT_DIR` | `script` | No | `/tmp/event_hub_scripts` | Directory the `script` adaptor looks for channel-named scripts in. Must be an absolute path; a relative value refuses startup, because a relative directory would resolve against whatever working directory the adaptor happened to start with. A channel may only choose a bare file name inside this directory, never a path: a channel that could name a path would let any caller with channel-create permission run any program the service can run. The directory itself is created by the deployment and holds only scripts the deployment placed there; a channel naming a file that is missing, not executable, a symlink, an absolute path, a path containing a separator, or a name containing `..` is rejected at channel creation. |
 
 ## Logging
 

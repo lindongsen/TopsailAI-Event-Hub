@@ -11,10 +11,11 @@ status: approved
 
 # event_hub MVP Acceptance Criteria
 
-Version 2.1. Date 2026-12-08. Status approved, and the basis for accepting the MVP implementation.
+Version 2.2. Date 2026-12-19. Status approved, and the basis for accepting the MVP implementation.
 
 Change log:
 
+- 2.2 added the `script` behaviour kind as the third shipped kind. A channel names a bare executable file name inside the script directory the deployment configures through `EVENT_HUB_SCRIPT_DIR`, so a deployment can add a behaviour (send mail, call a chat webhook, run a command) without a code change while a caller still names no program: an absolute path, a separator, `..`, a symlink, and a non-executable file are rejected at channel creation. D-2 now names three kinds; A31 now covers the script adaptor; A36 was added for the delivery outcome and the path rejection; F2 and F9 were reworded accordingly.
 - 2.1 closed the write-target axis of the adaptor boundary. Version 2.0 forbade a caller from naming a program, but a `local_notify` channel could still name the file the service appends to, which is the same class of defect by another route: any caller with channel-create permission could append chosen text to any file the service process can write. `config.path` is now a file name inside a deployment-configured directory, and an absolute path, a separator, a `..`, or a symlink is rejected. A35 was added, and the project issue `local-notify-caller-controlled-log-path` records the defect and its resolution.
 - 2.0 opened the behaviour kind set to deployment configuration. A kind is performed by an adaptor process that Event Hub drives from the command line, so adding a kind is a deployment change rather than a code change, while a caller still can never name a program: the kind-to-binary mapping lives in `EVENT_HUB_ACTION_ADAPTOR_MANIFEST`, never in an API field. D-2 now names both shipped kinds, `webhook` and `local_notify`; F9 and F10 were reworded to describe the mechanism rather than a closed enumeration; Contract gained seam S-07 for the adaptor boundary.
 - 1.9 collapsed the migration chain into a single `001_initial_schema.sql`. The project is unreleased and has no deployed database, so migrations 002, 003, and 004 were merged into 001 and deleted rather than kept as an upgrade path. A schema change is now applied by editing 001 and recreating a development database; there is no compatibility layer and no upgrade path from an older schema. Contract's "schema changes are additive" and "rule schema changes are additive" principles were removed for the same reason, and E8 now states that exactly one migration file exists.
@@ -66,7 +67,7 @@ The two paths meet at the label rules: whichever entry point an event came from,
 | ID | Decision | Conclusion | Impact |
 |---|---|---|---|
 | D-1 | Behaviour when an audit write fails | **fail-closed by default, configurable**. Business operations are rejected by default, and configuration may switch to allowing them while logging a degraded-mode entry | security first; business is affected during a database fault, and that cost is accepted deliberately |
-| D-2 | Action kinds | **`webhook` and `local_notify`**, both performed by an external adaptor process. Email is deferred to the next version | both can be verified for real locally: a webhook against a local receiver, a local notification against a recorder command. Email depends on SMTP, which cannot be run here, and a mock is not valid evidence |
+| D-2 | Action kinds | **`webhook`, `local_notify`, and `script`**, all performed by an external adaptor process. Email is deferred to the next version; a deployment that wants email writes a script adaptor | a webhook against a local receiver, a local notification against a recorder command, and a script against a deployment-owned file in `EVENT_HUB_SCRIPT_DIR`. Email depends on SMTP, which cannot be run here, and a mock is not valid evidence |
 | D-3 | Service name and port | **`event_hub` / `8005`** | 8003, 8004, 8098, and 5432 are already taken |
 | D-4 | Tenant model | **single tenant for the MVP, and identity is not persisted**. `external_id` is reserved at the API layer only, as the extension point for a future external account and permission system | avoids MVP complexity; the cost is that introducing isolation later needs one schema change, and that cost is accepted explicitly |
 | D-5 | Administrator role | **not introduced**. No bearer token, no `DATA_HUB_ADMIN_API_KEY`, no administrator skill | identity exists only as `x-external-user-id`; one API surface serves both routine submission and rule management |
@@ -185,11 +186,12 @@ Label query must actually be usable, not merely "labels are stored". The specifi
 
 | ID | Criterion | How to verify | Expected |
 |---|---|---|---|
-| A31 | A delivery is performed by an external adaptor process, not by code inside the service | configure a `webhook` channel and a `local_notify` channel, submit a matching event for each, and observe the process list during delivery | a child process is spawned per attempt and exits after the attempt; the service binary itself performs no delivery transport |
+| A31 | A delivery is performed by an external adaptor process, not by code inside the service | configure a `webhook` channel, a `local_notify` channel, and a `script` channel, submit a matching event for each, and observe the process list during delivery | a child process is spawned per attempt and exits after the attempt; the service binary itself performs no delivery transport |
 | A32 | A channel whose kind has no adaptor installed does not block startup or the rest of the service | start the service with a manifest that omits one kind, then create a channel of that kind and submit a matching event | the service starts and serves every other endpoint; the delivery is recorded as a failure with a reason naming the missing kind, and no other delivery is affected |
 | A33 | An adaptor that exceeds its time budget is killed together with its descendants | point a `webhook` channel at a receiver that accepts the connection and never responds, set a short delivery timeout, and submit a matching event | the delivery is recorded as a failure, and no adaptor process or descendant survives the timeout |
 | A34 | A caller cannot name a program through the API | attempt to create a channel whose `kind` names an arbitrary binary, and attempt to add a binary path to a channel `config` | both are rejected; the kind must be one the deployment configured, and no `config` key selects a program |
 | A35 | A caller cannot choose where the service writes through the API | create a `local_notify` channel whose `config.path` is an absolute path, a path containing a separator, a name containing `..`, or a symlink to a file outside the log directory | every case is rejected at channel creation with a reason naming `config.path`; no file outside the deployment-configured log directory is created or modified |
+| A36 | A channel can trigger a deployment-owned script, and a caller still cannot name a program | place an executable script in the directory `EVENT_HUB_SCRIPT_DIR` names, create a `script` channel naming only its bare file name, submit an event a matching label rule labels, and then try channels naming an absolute path, a path with a separator, a `..`, a symlink, a missing file, and a non-executable file | the event is delivered by running the script, the script receives the delivery on stdin and the `EVENT_HUB_*` variables, exit status 0 reaches `delivered`, a non-zero status reaches `dead` with the status and output tail in `last_error`, and every bad name is rejected at channel creation with code `1007` |
 
 ### Group B: reliability
 
@@ -239,15 +241,15 @@ The MVP does not implement the following. **If any of it appears in the MVP, sco
 | ID | Not built | Reason |
 |---|---|---|
 | F1 | Web UI | not required for the MVP, and the API is enough to verify the chain |
-| F2 | WeChat and DingTalk channels | this version ships `webhook` and `local_notify`; channel breadth comes later through Apprise or Alertmanager |
+| F2 | WeChat and DingTalk channels | this version ships `webhook`, `local_notify`, and `script`; channel breadth comes later through Apprise, Alertmanager, or a deployment script |
 | F3 | Event hash chain and tamper-evident storage | the compliance requirement is unconfirmed, so it is not built yet |
 | F4 | Multi-tenant isolation and permission policy | per D-4 identity is not persisted, and every caller in the MVP shares one event pool; `x-external-user-id` is only a reservation for a future external account and permission system |
 | F5 | HA, clustering, and leader election | a single instance is enough to verify the chain |
 | F6 | Event replay | not required for the MVP |
 | F7 | CEL expression rules | the MVP uses JSON conditions, and CEL is a later upgrade path |
 | F8 | Alert silencing, inhibition, and grouping | that is Alertmanager's job, and the MVP does not rebuild it |
-| F9 | Behaviour kinds other than notification | the action rule selects a channel and nothing else. Automatic rollback, automatic blocking, and ticket creation each need their own adaptor, failure classification, and acceptance items, so each is a product decision rather than a configuration change |
-| F10 | A caller-supplied script or an arbitrary caller-supplied URL as a behaviour | allowing either turns the service into a remote code execution entry point or a general HTTP client that can probe an internal network. A kind is performed by an adaptor binary the deployment configured, and no API field can name a binary, so neither is reachable |
+| F9 | Behaviour kinds other than notification built in | the action rule selects a channel and nothing else. Automatic rollback, automatic blocking, and ticket creation each need their own adaptor and acceptance items, so each is a product decision; the `script` kind lets a deployment supply such a behaviour without changing the service |
+| F10 | A caller-supplied script or an arbitrary caller-supplied URL as a behaviour | allowing either turns the service into a remote code execution entry point or a general HTTP client that can probe an internal network. A kind is performed by an adaptor binary the deployment configured, and no API field can name a binary, so neither is reachable. The `script` kind runs only a deployment-owned file inside `EVENT_HUB_SCRIPT_DIR`, named by a bare file name with no separator or `..`, and a caller still cannot name a program |
 
 ## How acceptance is executed
 

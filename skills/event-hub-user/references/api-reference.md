@@ -522,8 +522,8 @@ A channel is a delivery destination. It is a separate resource from an action ru
 so that one address change is a single edit rather than an edit to every rule that
 uses it.
 
-`event_hub` supports two channel kinds today: `webhook` and `local_notify`. The
-kind set is not fixed in the service. A deployment may name any kind in its
+`event_hub` supports three channel kinds today: `webhook`, `local_notify`, and
+`script`. The kind set is not fixed in the service. A deployment may name any kind in its
 adaptor manifest, but a caller can never name a program: a channel carries a kind
 and configuration, and the deployment decides which adaptor performs it.
 
@@ -533,7 +533,7 @@ and configuration, and the deployment decides which adaptor performs it.
 |---|---|---|
 | `channel_id` | string | Identifier, prefixed `chan_`. |
 | `name` | string | Operator-facing name. Required, non-empty. |
-| `kind` | string | Delivery kind. `webhook` or `local_notify`, plus any kind the deployment configured. |
+| `kind` | string | Delivery kind. `webhook`, `local_notify`, and `script` are shipped; a deployment may add more through its adaptor manifest. |
 | `config` | object | Kind-specific settings, validated by the adaptor that performs the kind. |
 | `enabled` | boolean | Whether the channel may be used. Defaults to `true`. |
 | `create_at_ms` | int64 | Creation time in milliseconds. |
@@ -548,6 +548,15 @@ Configuration keys by kind:
 | `local_notify` | `path` | no | File name the `log` notifier appends to, inside the directory the deployment configures. A path is rejected. |
 | `local_notify` | `title` | no | Notification title. Defaults to the event type. |
 | `local_notify` | `timeout_seconds` | no | Per-attempt budget, capped by the deployment timeout. |
+| `script` | `script` | yes | Bare file name of an executable inside the directory the deployment configures through `EVENT_HUB_SCRIPT_DIR`. An absolute path, a separator, `..`, a symlink, and a non-executable file are rejected. |
+| `script` | `args` | no | JSON array of strings given as a string, for example `"[\"--flag\",\"value\"]"`. Verbatim argv; no shell. At most 32 entries. |
+| `script` | `timeout_seconds` | no | Per-channel budget, capped by the deployment timeout. Defaults to 10 seconds, at most 5 minutes. |
+
+A `script` delivery writes one JSON object to the script's stdin (`delivery_id`,
+`event_id`, `action_rule_id`, `channel_id`, `attempt`, `source`, `type`, `labels`)
+and exports the same identifiers as `EVENT_HUB_*` variables. Exit status 0
+reaches `delivered`; a non-zero exit reaches `dead` with the status and the tail
+of the script's output in `last_error`; exceeding the budget is retryable.
 
 Configuration is validated when the channel is stored, not when a delivery is
 attempted. Validation is delegated to the adaptor that performs the kind, so a
@@ -610,7 +619,8 @@ Returns every stored channel, including disabled ones.
 rejected by the adaptor that performs the kind. The message carries the reason the
 adaptor reported, for example `config.url must use http or https` for a `webhook`
 channel, or `config.notifier must be one of desktop, wall, log` for a
-`local_notify` channel.
+`local_notify` channel, or `config.script must be a file name, not a path` for a
+`script` channel.
 
 ### GET /v1/channels/{id}
 

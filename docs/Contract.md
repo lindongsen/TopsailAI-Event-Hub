@@ -33,10 +33,10 @@ producer (app / log pipeline)
         |
         v
   [ action adaptor boundary ]  one-shot child process per action
-        |            |
-        v            v
-   webhook      local notification
-   (adaptor)    (adaptor)
+        |            |            |
+        v            v            v
+   webhook      local notification  script
+   (adaptor)    (adaptor)          (adaptor)
 ```
 
 ## Seams
@@ -133,7 +133,7 @@ producer (app / log pipeline)
 12. **Origin is a field, identity is not.** Every stored record carries explicit origin fields that survive storage. No stored record carries an identity field. Origin answers where data came from; identity answers who may read it, and the MVP stores only the former.
 13. **Event, labels, and action intent commit together.** An event row, its label rows, and the delivery rows its action rules selected are written in one transaction. If any of those writes fails the whole transaction rolls back and the submission is reported as a failure, consistent with the fail-closed default. A record that exists without the labels its rules assigned is never left behind, because a silently unlabelled audit record is worse than a retryable failure and makes label evaluation untrustworthy. A record that exists without the delivery rows its action rules selected is never left behind either, because the action would be silently lost while the audit trail looked complete. Both intake paths use this same transaction, so a directly submitted event and a signal-derived event cannot diverge.
 14. **Redaction happens on read, never on write.** Sensitive payload fields are masked in responses and preserved in storage, because an audit record must stay truthful. Redaction matches field names case-insensitively at any depth inside the payload, using a default list extended by configuration rather than replaced by it.
-15. **Behaviour kinds are a closed enumeration owned by the deployment, not by the caller.** An action rule selects a channel and nothing else; it never runs a caller-supplied script and never calls a caller-supplied arbitrary URL. A kind is performed by an external adaptor process, but the set of kinds and the binary that performs each one is fixed at startup from a deployment manifest only the process owner can set. An API caller picks a *kind* and supplies *config*; it can never name a binary. This is what keeps the extension point from becoming a remote-code-execution entry point. Adding a kind is therefore a deployment change plus a product decision, never a configuration value an API caller can invent. The MVP ships two kinds: webhook notification and local message notification. The concept and its stored identifiers share one spelling: the table is `action_rules`, the path is `/v1/action-rules`, and the delivery field is `action_rule_id`. The identifier prefix stays `arule_`, which is opaque to callers and reads as an abbreviation of "action rule".
+15. **Behaviour kinds are a closed enumeration owned by the deployment, not by the caller.** An action rule selects a channel and nothing else; it never runs a caller-supplied script and never calls a caller-supplied arbitrary URL. A kind is performed by an external adaptor process, but the set of kinds and the binary that performs each one is fixed at startup from a deployment manifest only the process owner can set. An API caller picks a *kind* and supplies *config*; it can never name a binary. This is what keeps the extension point from becoming a remote-code-execution entry point. The `script` kind preserves that line rather than crossing it: the deployment owns a script directory (`EVENT_HUB_SCRIPT_DIR`), a channel names only a bare executable file name inside it, and an absolute path, a path separator, `..`, a symlink, and a non-executable file are all rejected; no shell is involved, so the caller chooses among scripts the deployment placed there, never a program of its own. Adding a kind is therefore a deployment change plus a product decision, never a configuration value an API caller can invent. The MVP ships three kinds: webhook notification, local message notification, and script execution. The concept and its stored identifiers share one spelling: the table is `action_rules`, the path is `/v1/action-rules`, and the delivery field is `action_rule_id`. The identifier prefix stays `arule_`, which is opaque to callers and reads as an abbreviation of "action rule".
 
 ## Origin and identity
 

@@ -94,7 +94,7 @@ The request is the single JSON object an adaptor reads from stdin.
 | `action` | string | Yes | `validate` or `execute`. |
 | `request_id` | string | Yes | Unique identifier for this request. The adaptor must echo it in the response. |
 | `channel` | object | Yes | The channel the action is performed for. |
-| `channel.kind` | string | Yes | The channel kind (e.g., `webhook`, `local_notify`). |
+| `channel.kind` | string | Yes | The channel kind (e.g., `webhook`, `local_notify`, `script`). |
 | `channel.name` | string | Yes | The channel name. |
 | `channel.config` | object | Yes | Kind-specific configuration. The adaptor owns the keys and their validation. |
 | `payload` | object | No | The delivery payload. Present only for `execute`. |
@@ -159,6 +159,7 @@ event-hub-adaptor-<kind>
 For example:
 - `webhook` → `event-hub-adaptor-webhook`
 - `local_notify` → `event-hub-adaptor-local_notify`
+- `script` → `event-hub-adaptor-script`
 
 The deployment manifest maps a kind to the binary that performs it. The manifest is deployment configuration, never an API field.
 
@@ -169,13 +170,60 @@ The manifest is a JSON document mapping a channel kind to the adaptor binary tha
 ```json
 {
   "webhook": "/opt/bin/event-hub-adaptor-webhook",
-  "local_notify": "/opt/bin/event-hub-adaptor-local_notify"
+  "local_notify": "/opt/bin/event-hub-adaptor-local_notify",
+  "script": "/opt/bin/event-hub-adaptor-script"
 }
 ```
 
 The manifest is set through `EVENT_HUB_ACTION_ADAPTOR_MANIFEST`. When empty, each shipped kind is resolved to `event-hub-adaptor-<kind>` next to the service binary and then on `PATH`, so a plain build needs no configuration.
 
 A kind named in the manifest overrides the default resolution. An unparseable document or a kind with no binary is reported as a startup warning rather than refusing startup, so one missing optional binary cannot take down a working deployment.
+
+## The script Adaptor
+
+`script` is the adaptor that turns a deployment-owned script into a behaviour kind. It is the smallest useful adaptor and the one to copy when a deployment needs a behaviour the shipped kinds do not provide: sending mail, calling a chat webhook, restarting a service - each is a script in the deployment's script directory.
+
+### Configuration
+
+| Key | Required | Meaning |
+|---|---|---|
+| `script` | Yes | The bare file name of an executable script inside the script directory. An absolute path, a separator, `..`, a symlink, and a non-executable file are rejected. |
+| `args` | No | A JSON array of strings, supplied as a string because every channel `config` value is a string. At most 32 entries, each at most 4096 bytes; entries become argv verbatim and no shell parses them. |
+| `timeout_seconds` | No | Per-channel bound on one attempt. Defaults to 10 seconds and may not exceed 5 minutes; the request timeout caps it further. |
+
+The script directory is deployment configuration, read once at adaptor startup from `EVENT_HUB_SCRIPT_DIR` (default `/tmp/event_hub_scripts`). It must be an absolute path; a relative value refuses startup. A channel can select a file name inside it and nothing else, which is what keeps the kind set deployment-owned while the caller still names no program.
+
+### Execute
+
+The adaptor spawns the named script as a child process in its own process group, with no shell between them. One JSON object is written to the script's stdin:
+
+```json
+{
+  "delivery_id": "dlv_...",
+  "event_id": "evt_...",
+  "action_rule_id": "arule_...",
+  "channel_id": "chan_...",
+  "attempt": 1,
+  "source": "orders",
+  "type": "risk.operation",
+  "labels": [{"key": "risk", "value": "high"}],
+  "payload": {},
+  "create_at_ms": 1710000000000
+}
+```
+
+The same identifiers are exported as environment variables, so a shell script can read them without parsing stdin: `EVENT_HUB_DELIVERY_ID`, `EVENT_HUB_EVENT_ID`, `EVENT_HUB_ACTION_RULE_ID`, `EVENT_HUB_CHANNEL_ID`, `EVENT_HUB_ATTEMPT`, `EVENT_HUB_SOURCE`, and `EVENT_HUB_TYPE`.
+
+### Outcome
+
+| Condition | Response | Resulting delivery status |
+|---|---|---|
+| Exit status 0 | ok | `delivered` |
+| Non-zero exit status | permanent failure, reason names the status and carries a 512-byte tail of the script's output | `dead` |
+| Exceeded the time budget | retryable failure, whole process group killed | `pending`, retried per policy |
+| Script missing or not executable | permanent failure | `dead` |
+
+The script's stderr is diagnostics and is never parsed as protocol; its tail is attached to the failure reason only.
 
 ## How to Write a New Adaptor
 
@@ -268,3 +316,4 @@ Neither side may reach across this line: Event Hub never interprets an adaptor's
 - `adaptors/shared/protocol/` — the shared protocol package (Go implementation).
 - `adaptors/webhook/` — the webhook adaptor (reference implementation).
 - `adaptors/local_notify/` — the local_notify adaptor (reference implementation).
+- `adaptors/script/` — the script adaptor (runs a deployment-owned script and is the smallest template for a new kind).

@@ -4,9 +4,9 @@ description: |
   Operate the event_hub event management service for a single caller identity.
   Stores CloudEvents-shaped audit records, promotes raw log signals into events
   through signal rules, classifies events with label rules, and triggers a
-  configured action on matching events through action rules. Two action kinds
-  ship today, a webhook notification and a local message notification, and the
-  delivery outcome of every notification is recorded.
+  configured action on matching events through action rules. Three action kinds
+  ship today, a webhook notification, a local message notification, and running a
+  deployment-owned script, and the delivery outcome of every attempt is recorded.
 
   Use this skill whenever a task involves recording an audit event, ingesting a
   log signal, defining or editing a rule, wiring an action destination, or checking
@@ -105,8 +105,9 @@ rules, action rules, notification channels, and delivery inspection.
 
 `event_hub` is an event management service. It stores what happened, decides
 which occurrences deserve an action, and records whether that action reached its
-destination. Two action kinds ship today, a webhook notification and a local
-message notification. It is not a log store and not a metrics system: it keeps
+destination. Three action kinds ship today, a webhook notification, a local
+message notification, and running a deployment-owned script. It is not a log
+store and not a metrics system: it keeps
 structured records that an operator can query later and prove.
 
 ## API Base URL
@@ -167,8 +168,11 @@ sent, rather than an unexplained `401`.
 
 ### Channels and action rules
 
-- Manage notification channels. A channel names a kind, either `webhook` or
-  `local_notify`, plus the configuration that kind requires.
+- Manage notification channels. A channel names a kind, one of `webhook`,
+  `local_notify`, or `script`, plus the configuration that kind requires.
+  A `script` channel names a bare executable file name inside the script
+  directory the deployment configures through `EVENT_HUB_SCRIPT_DIR`; an
+  absolute path, a separator, and `..` are rejected at channel creation.
 - Manage action rules that trigger a behaviour on a matching event. An action rule
   selects a channel, and the channel's kind decides the behaviour.
 - An action rule may match on labels through `label.<key>`; a signal rule and a

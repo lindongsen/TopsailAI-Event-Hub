@@ -21,10 +21,12 @@ exactly those rows.
 
 from __future__ import annotations
 
+import os
 import time
 import urllib.parse
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
@@ -55,6 +57,7 @@ class World:
     response: Any = None
     created_names: list[tuple[str, str]] = field(default_factory=list)
     receiver: Receiver | None = None
+    script_path: Path | None = None
 
     def name(self, prefix: str) -> str:
         """Return a name scoped to this scenario so cleanup can find it."""
@@ -79,6 +82,9 @@ def world(base_url: str, running_service, database_ready) -> Iterator[World]:
     yield value
     if value.receiver is not None:
         value.receiver.stop()
+    if value.script_path is not None and (value.script_path.exists() or value.script_path.is_symlink()):
+        value.script_path.unlink()
+        print(f"deleted test script {value.script_path}")
     for table, name in value.created_names:
         database.delete_named(table, "name", name)
     database.delete_events_by_source_prefix(value.source)
@@ -453,6 +459,46 @@ def local_notify_channel(world: World) -> None:
     assert response.code == 0, response.body
     world.created_names.append(("channels", body["name"]))
     world.channel_id = response.data["channel_id"]
+
+
+def script_directory() -> Path:
+    """Return the directory the running adaptor reads scripts from."""
+    raw = os.environ.get("EVENT_HUB_SCRIPT_DIR", "").strip()
+    return Path(raw or "/tmp/event_hub_scripts")
+
+
+@given("a script channel running a deployment-owned script")
+def script_channel(world: World) -> None:
+    """Create a script channel whose script this scenario owns and removes."""
+    directory = script_directory()
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o755)
+
+    path = directory / f"{world.name('bdd-script')}.sh"
+    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    os.chmod(path, 0o755)
+    world.script_path = path
+
+    body = {
+        "name": world.name("bdd-script-channel"),
+        "kind": "script",
+        "config": {"script": path.name},
+    }
+    response = world.client.post("/v1/channels", body)
+    assert response.code == 0, response.body
+    world.created_names.append(("channels", body["name"]))
+    world.channel_id = response.data["channel_id"]
+
+
+@when('I create a script channel naming the absolute path "/bin/sh"')
+def create_script_channel_absolute(world: World) -> None:
+    """Create a script channel naming an absolute path, expecting rejection."""
+    body = {
+        "name": world.name("bdd-script-absolute"),
+        "kind": "script",
+        "config": {"script": "/bin/sh"},
+    }
+    world.response = world.client.post("/v1/channels", body)
 
 
 @when(parsers.parse('I create a channel of kind "{kind}"'))

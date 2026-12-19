@@ -3,8 +3,11 @@
 
 Calls POST /v1/channels. A channel is a delivery destination, kept separate from
 an action rule so that one address change is a single edit rather than an edit to
-every rule that uses it. Only the ``webhook`` kind is accepted, and it requires
-``config.url`` with an http or https scheme and a non-empty host.
+every rule that uses it. The ``kind`` is one of ``webhook``, ``local_notify``,
+or ``script``, and its ``config`` must satisfy the rule of that kind: a
+``webhook`` requires ``config.url`` with an http or https scheme and a non-empty
+host, and a ``script`` requires ``config.script`` with a bare file name inside
+the deployment script directory.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from _client import build_parser, client_from_args, emit, read_body
 
 def main() -> None:
     """Create one channel."""
-    parser = build_parser("Create a webhook channel.")
+    parser = build_parser("Create a notification channel.")
     parser.add_argument(
         "--body",
         required=True,
