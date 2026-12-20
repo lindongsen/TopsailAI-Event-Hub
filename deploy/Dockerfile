@@ -47,13 +47,15 @@ FROM alpine:3.20.2
 WORKDIR /app
 
 # ca-certificates is required for TLS to PostgreSQL and to an HTTPS webhook
-# destination. tzdata is installed only to seed the local timezone and is then
-# removed again. curl is NOT needed: Alpine ships busybox wget, which the
-# HEALTHCHECK below uses.
-RUN apk add --no-cache ca-certificates tzdata \
-    && cp /usr/share/zoneinfo/UTC /etc/localtime \
-    && echo "UTC" > /etc/timezone \
-    && apk del tzdata
+# destination. The alpine:3.20.2 base image already ships it as the
+# ca-certificates-bundle package (/etc/ssl/certs/ca-certificates.crt), so no
+# package install is needed and the build stays offline-capable. curl is NOT
+# needed: Alpine ships busybox wget, which the HEALTHCHECK below uses.
+#
+# The timezone is pinned with TZ rather than by copying a zoneinfo file, because
+# tzdata is not installed. Go resolves TZ=UTC without a zoneinfo database, and
+# every timestamp this service writes is already UTC.
+ENV TZ=UTC
 
 # Fixed non-root identity (uid/gid 1000) so a mounted volume can be chown-ed
 # deterministically by an operator or by podSecurityContext in Kubernetes.
