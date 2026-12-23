@@ -82,5 +82,9 @@ environment:
     # the confined launch fails instead of degrading, so this switch belongs on a
     # host that can actually enter the sandbox. The mechanism is documented in
     # the TopsailAI CLI workspace, not here: cli/docs/usage/sandbox.md.
-    TOPSAILAI_SANDBOX_ENABLED: "1"
+    # Disabled on 2026-12-23 by the human: the confinement was blocking the
+    # agent while the component-boundary contract documents were being written.
+    # The switch is opt-in, so a commented-out line means the agent runs
+    # unconfined. Uncomment the line below to re-enable confinement.
+    # TOPSAILAI_SANDBOX_ENABLED: "1"
   default: {}
