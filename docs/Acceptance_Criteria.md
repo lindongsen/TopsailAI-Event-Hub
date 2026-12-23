@@ -11,10 +11,11 @@ status: approved
 
 # event_hub MVP Acceptance Criteria
 
-Version 2.2. Date 2026-12-19. Status approved, and the basis for accepting the MVP implementation.
+Version 2.3. Date 2026-12-23. Status approved, and the basis for accepting the MVP implementation.
 
 Change log:
 
+- 2.3 stated the component boundary and the two core mechanisms, and replaced the remaining wording that called classification a fixed severity list: an event's classification is a rule that determines the tag or tags the event carries, and a policy that selects events by tag, never a severity vocabulary owned by the service. D-6 now says the same, and a new `Component boundary` section names the sibling components and the rules that keep their vocabulary out.
 - 2.2 added the `script` behaviour kind as the third shipped kind. A channel names a bare executable file name inside the script directory the deployment configures through `EVENT_HUB_SCRIPT_DIR`, so a deployment can add a behaviour (send mail, call a chat webhook, run a command) without a code change while a caller still names no program: an absolute path, a separator, `..`, a symlink, and a non-executable file are rejected at channel creation. D-2 now names three kinds; A31 now covers the script adaptor; A36 was added for the delivery outcome and the path rejection; F2 and F9 were reworded accordingly.
 - 2.1 closed the write-target axis of the adaptor boundary. Version 2.0 forbade a caller from naming a program, but a `local_notify` channel could still name the file the service appends to, which is the same class of defect by another route: any caller with channel-create permission could append chosen text to any file the service process can write. `config.path` is now a file name inside a deployment-configured directory, and an absolute path, a separator, a `..`, or a symlink is rejected. A35 was added, and the project issue `local-notify-caller-controlled-log-path` records the defect and its resolution.
 - 2.0 opened the behaviour kind set to deployment configuration. A kind is performed by an adaptor process that Event Hub drives from the command line, so adding a kind is a deployment change rather than a code change, while a caller still can never name a program: the kind-to-binary mapping lives in `EVENT_HUB_ACTION_ADAPTOR_MANIFEST`, never in an API field. D-2 now names both shipped kinds, `webhook` and `local_notify`; F9 and F10 were reworded to describe the mechanism rather than a closed enumeration; Contract gained seam S-07 for the adaptor boundary.
@@ -40,6 +41,16 @@ This document is the single source of truth for the `event_hub` MVP acceptance i
 **Accept behaviour, not code.** A criterion describes the system behaviour observed from outside, not the internal implementation structure. The implementation may change; the criterion does not.
 
 **Failure paths weigh as much as success paths.** The typical failure of an event service is not "a feature is missing" but "an event was silently lost while success was reported". The reliability group (B) therefore carries no less weight than the functional group (A).
+
+## Component boundary
+
+`event_hub` is one independent component among `netlog-observer`, `conntrack-collector`, `event_hub`, and `notification-proxy`. They share no process, storage, configuration, or vocabulary, and each keeps its own concepts and its own owner. The boundary principles and the seams are stated in `docs/Contract.md`.
+
+- A sibling component reaches `event_hub` only as a producer at intake (S-01) or as the destination of an action (S-07). It never reaches through a shared database, a shared process, or a shared configuration file.
+- `netlog-observer` is a collector: it filters on its own side, with its own rules, and sends what passed its filter to `event_hub`. The filtering decision belongs to the collector; `event_hub` neither evaluates nor reproduces it.
+- Netlog severity, the conntrack record format, and `notification-proxy` channel routing belong to those components. `event_hub` has no severity vocabulary: no severity field, enum, default, column, or rule operator assumes one, and no sibling's concept becomes a field, column, enum, validation rule, or constant here. A rule may match the word `high` as ordinary text, not because the service knows the term.
+- A tag is `event_hub`'s own definition, never something a producer sends. A tag exists because a rule of `event_hub` matched and named it, and both the name and its meaning belong to that rule: a rule may name a tag `netlog-high` after netlog's `high`, and that tag still means what the rule says.
+- The two core mechanisms are a rule that matches a received event and determines the tag or tags it carries, and a policy that selects events by those tags and triggers a behaviour.
 
 ## MVP goal
 
@@ -71,7 +82,7 @@ The two paths meet at the label rules: whichever entry point an event came from,
 | D-3 | Service name and port | **`event_hub` / `8005`** | 8003, 8004, 8098, and 5432 are already taken |
 | D-4 | Tenant model | **single tenant for the MVP, and identity is not persisted**. `external_id` is reserved at the API layer only, as the extension point for a future external account and permission system | avoids MVP complexity; the cost is that introducing isolation later needs one schema change, and that cost is accepted explicitly |
 | D-5 | Administrator role | **not introduced**. No bearer token, no `DATA_HUB_ADMIN_API_KEY`, no administrator skill | identity exists only as `x-external-user-id`; one API surface serves both routine submission and rule management |
-| D-6 | How events are classified | **database-configurable label rules**, replacing a fixed severity enum | labels are arbitrary key-value pairs; the classification vocabulary belongs to the operator, and the service hardcodes no label value |
+| D-6 | How events are classified | **database-configurable label rules**: a rule matches a received event and determines the tag or tags it carries, and an action rule selects events by those tags | labels are arbitrary key-value pairs; the classification vocabulary belongs to the operator, the service hardcodes no label value, and no severity vocabulary exists here |
 | D-7 | Implementation language | **Go**, built with the standard toolchain, **without CGO** | consistent with the other services in the repository; no CGO makes static compilation and containerisation straightforward |
 | D-8 | Label query | **labels are a first-class query dimension**, and `GET /v1/events` filters by label key-value | a configured label that cannot be queried is pointless; label query is how the configuration capability pays off |
 

@@ -73,6 +73,16 @@ flowchart LR
 
 **它是一个事件管理服务，不是一个告警系统。** 这个区别不是措辞问题：告警系统只有一种行为，就是通知；事件管理服务把"通知"看成行为的一种，因此可以按标签触发别的行为。MVP 只实现了通知这一种，但模型不是按"只能通知"设计的。
 
+## Component boundary
+
+`event_hub` is one independent component among `netlog-observer`, `conntrack-collector`, `event_hub`, and `notification-proxy`. They share no process, storage, configuration, or vocabulary, and each keeps its own concepts and its own owner.
+
+- A sibling component reaches `event_hub` only as a producer at intake or as the destination of an action, never through a shared database, a shared process, or a shared configuration file. The boundary rules and the seams are in `docs/Contract.md`.
+- `netlog-observer` is a collector: it filters on its own side, with its own rules, and sends what passed its filter to `event_hub`. The filtering decision belongs to the collector; `event_hub` neither evaluates nor reproduces it.
+- Netlog severity, the conntrack record format, and `notification-proxy` channel routing belong to those components. `event_hub` has no severity vocabulary: no severity field, enum, default, column, or rule operator assumes one. A rule may match the word `high` as ordinary text, not because the service knows the term.
+- A tag is `event_hub`'s own definition. A producer sends data and never a tag; a tag exists because a rule of `event_hub` matched and named it. A rule may name a tag `netlog-high` after netlog's `high`, and that tag still means what the rule says.
+- The two core mechanisms are a rule that matches a received event and determines the tag or tags it carries, and a policy that selects events by those tags and triggers a behaviour.
+
 ## 谁在用，解决什么问题
 
 没有管理员角色。每个调用方都是已识别的用户，同一个 API 面同时服务日常提交与规则管理。
@@ -269,7 +279,7 @@ ID 前缀保留 `arule_`。它对调用方是不透明的，不含退役词汇�
 
 ## 标签模型
 
-标签是让事件分类可配置而非硬编码的机制。它取代固定的 severity 枚举。
+标签是让事件分类可配置而非硬编码的机制：一条规则匹配收到的事件，规则决定这条事件带哪些标签。标签的名字与含义都来自规则，服务不预设分类词表。
 
 标签是附加到事件上的任意 key-value 对，例如 `risk: high` 或 `level: critical`。键与值的集合不由服务固定，而由数据库中的标签规则定义。
 
