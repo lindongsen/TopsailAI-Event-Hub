@@ -41,6 +41,16 @@ COPY src ./src
 
 RUN go build -trimpath -ldflags="-s -w" -o /out/event_hub ./cmd
 
+# The action adaptors are separate modules under adaptors/, each depending on the
+# shared protocol module through a relative replace directive, so the whole
+# adaptors subtree is copied and each kind is built from its own directory. The
+# service resolves a channel kind to a binary named event-hub-adaptor-<kind> in
+# its own directory; an image without them starts cleanly and then rejects every
+# channel of that kind.
+COPY adaptors ./adaptors
+RUN mkdir -p /out/adaptors \
+    && cd adaptors/webhook && go build -trimpath -ldflags="-s -w" -o /out/adaptors/event-hub-adaptor-webhook ./cmd/...
+
 # Runtime stage
 FROM alpine:3.20.2
 
@@ -62,6 +72,7 @@ ENV TZ=UTC
 RUN addgroup -g 1000 -S app && adduser -u 1000 -S -G app app
 
 COPY --from=builder /out/event_hub /app/event_hub
+COPY --from=builder /out/adaptors/event-hub-adaptor-webhook /app/event-hub-adaptor-webhook
 
 # The service writes no file by default: logs go to stdout and every record lives
 # in the database. EVENT_HUB_LOG_OUTPUT=file is the only mode that needs a writable
