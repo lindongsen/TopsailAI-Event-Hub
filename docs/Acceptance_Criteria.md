@@ -11,10 +11,11 @@ status: approved
 
 # event_hub MVP Acceptance Criteria
 
-Version 2.3. Date 2026-12-23. Status approved, and the basis for accepting the MVP implementation.
+Version 2.4. Date 2026-12-23. Status approved, and the basis for accepting the MVP implementation.
 
 Change log:
 
+- 2.4 added event retention: a stored event older than the configured window is removed with its labels and deliveries in bounded batches, an event with a `pending` delivery is kept until that delivery reaches a terminal status, and the removed count is exposed as `event_hub_events_deleted_total`. D5 was added, and Contract gained invariant 18.
 - 2.3 stated the component boundary and the two core mechanisms, and replaced the remaining wording that called classification a fixed severity list: an event's classification is a rule that determines the tag or tags the event carries, and a policy that selects events by tag, never a severity vocabulary owned by the service. D-6 now says the same, and a new `Component boundary` section names the sibling components and the rules that keep their vocabulary out.
 - 2.2 added the `script` behaviour kind as the third shipped kind. A channel names a bare executable file name inside the script directory the deployment configures through `EVENT_HUB_SCRIPT_DIR`, so a deployment can add a behaviour (send mail, call a chat webhook, run a command) without a code change while a caller still names no program: an absolute path, a separator, `..`, a symlink, and a non-executable file are rejected at channel creation. D-2 now names three kinds; A31 now covers the script adaptor; A36 was added for the delivery outcome and the path rejection; F2 and F9 were reworded accordingly.
 - 2.1 closed the write-target axis of the adaptor boundary. Version 2.0 forbade a caller from naming a program, but a `local_notify` channel could still name the file the service appends to, which is the same class of defect by another route: any caller with channel-create permission could append chosen text to any file the service process can write. `config.path` is now a file name inside a deployment-configured directory, and an absolute path, a separator, a `..`, or a symlink is rejected. A35 was added, and the project issue `local-notify-caller-controlled-log-path` records the defect and its resolution.
@@ -231,6 +232,7 @@ Label query must actually be usable, not merely "labels are stored". The specifi
 | D2 | `GET /metrics` emits the Prometheus format and includes the event intake counter | request it and inspect the output | it contains `event_hub_events_received_total` |
 | D3 | A missing database is created automatically, and the schema is initialised automatically | drop the database, then start the service | the database and tables are created automatically |
 | D4 | Configuration precedence is env, then `.env.local`, then `.env`, then the default | set different values in all three places | the env value takes effect |
+| D5 | Stored events older than the retention window are removed together with their labels and deliveries, and an event with a `pending` delivery is kept until that delivery reaches a terminal status | start the service with a short `EVENT_HUB_RETENTION_DAYS`, store one old event with a delivered delivery and one old event with a pending delivery, then wait for a sweep | the first event and its labels and deliveries are gone, the second event is still queryable, and `event_hub_events_deleted_total` increased by the number removed |
 
 ### Group E: deliverables
 

@@ -96,6 +96,15 @@ func run() error {
 	)
 	deliveryWorker.Start(workerCtx)
 
+	// Retention runs in the background as maintenance. It is started with the
+	// delivery worker so a store left by a previous run is swept immediately
+	// rather than waiting for the first interval.
+	retentionWorker := worker.NewRetentionWorker(
+		deps.RetentionService,
+		time.Duration(cfg.RetentionIntervalMs)*time.Millisecond,
+	)
+	retentionWorker.Start(workerCtx)
+
 	server := &http.Server{
 		Addr:              cfg.Addr(),
 		Handler:           routes.NewRouter(deps),
@@ -133,10 +142,11 @@ func run() error {
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
 
-	// Stop the worker after the server so in-flight intake still gets its
-	// delivery rows, and wait for the loop to exit so no goroutine outlives
+	// Stop the workers after the server so in-flight intake still gets its
+	// delivery rows, and wait for each loop to exit so no goroutine outlives
 	// the process.
 	deliveryWorker.Stop(shutdownCtx)
+	retentionWorker.Stop(shutdownCtx)
 
 	utils.Info("event_hub stopped", nil)
 	return nil

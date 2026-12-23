@@ -38,6 +38,10 @@ type Dependencies struct {
 	// DeliveryService is exposed so the process entry point can start the worker
 	// over the same instance the handlers read from.
 	DeliveryService *services.DeliveryService
+
+	// RetentionService is exposed so the process entry point can start the
+	// retention worker over the same instance the repository is wired into.
+	RetentionService *services.RetentionService
 }
 
 // BuildDependencies wires the service dependencies from configuration and the
@@ -102,19 +106,28 @@ func BuildDependencies(cfg *config.Config, conn *db.DB) (*Dependencies, error) {
 		cfg.DeliveryMaxAttempts,
 		time.Duration(cfg.DeliveryBackoffBaseMs)*time.Millisecond,
 	).WithMetrics(registry)
+	// The retention service is built over the event repository so the sweep
+	// removes rows through the same owner that writes them. It is separate from
+	// the delivery service because retention is maintenance, not delivery.
+	retentionService := services.NewRetentionService(
+		eventRepo,
+		time.Duration(cfg.RetentionDays)*24*time.Hour,
+		cfg.RetentionBatchSize,
+	).WithRecorder(registry)
 
 	return &Dependencies{
-		Config:          cfg,
-		DB:              conn,
-		Health:          handlers.NewHealthHandler(conn, Version),
-		Events:          handlers.NewEventHandler(eventService, cfg.DefaultListLimit, cfg.MaxListLimit).WithRedaction(cfg.RedactFields),
-		Signals:         handlers.NewSignalHandler(signalService),
-		Labels:          handlers.NewLabelHandler(labelService),
-		Actions:         handlers.NewActionHandler(actionService),
-		Deliveries:      handlers.NewDeliveryHandler(deliveryService, cfg.DefaultListLimit, cfg.MaxListLimit),
-		Metrics:         handlers.NewMetricsHandler(registry, deliveryRepo),
-		Registry:        registry,
-		DeliveryService: deliveryService,
+		Config:           cfg,
+		DB:               conn,
+		Health:           handlers.NewHealthHandler(conn, Version),
+		Events:           handlers.NewEventHandler(eventService, cfg.DefaultListLimit, cfg.MaxListLimit).WithRedaction(cfg.RedactFields),
+		Signals:          handlers.NewSignalHandler(signalService),
+		Labels:           handlers.NewLabelHandler(labelService),
+		Actions:          handlers.NewActionHandler(actionService),
+		Deliveries:       handlers.NewDeliveryHandler(deliveryService, cfg.DefaultListLimit, cfg.MaxListLimit),
+		Metrics:          handlers.NewMetricsHandler(registry, deliveryRepo),
+		Registry:         registry,
+		DeliveryService:  deliveryService,
+		RetentionService: retentionService,
 	}, nil
 }
 

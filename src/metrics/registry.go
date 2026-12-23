@@ -16,6 +16,7 @@ import (
 // Metric names as they appear in the exposition output.
 const (
 	NameEventsReceived    = "event_hub_events_received_total"
+	NameEventsDeleted     = "event_hub_events_deleted_total"
 	NameDeliveriesTotal   = "event_hub_deliveries_total"
 	NameDeliveryAttempts  = "event_hub_delivery_attempts_total"
 	NameDeliveriesPending = "event_hub_deliveries_pending"
@@ -50,6 +51,9 @@ type Registry struct {
 
 	// deliveryAttempts counts every HTTP attempt, successful or not.
 	deliveryAttempts int64
+
+	// eventsDeleted counts events removed by the retention sweep.
+	eventsDeleted int64
 
 	// deliveriesPending is the last computed backlog size.
 	deliveriesPending int64
@@ -134,8 +138,36 @@ func (r *Registry) SetDeliveriesPending(count int64) {
 	r.pendingKnown = true
 }
 
+// IncEventsDeleted counts events removed by the retention sweep.
+//
+// The count is added rather than incremented by one because one sweep removes a
+// batch. A negative count is ignored: a counter that can go backwards would make
+// the scrape disagree with the table it is meant to describe.
+func (r *Registry) IncEventsDeleted(count int64) {
+	if r == nil || count <= 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.eventsDeleted += count
+}
+
+// snapshotValues holds the copied counter values for one render.
+//
+// It is a struct rather than a tuple of return values because the renderer needs
+// several unrelated numbers, and a positional list of six values is easy to read
+// in the wrong order.
+type snapshotValues struct {
+	eventsReceived    map[string]int64
+	deliveries        map[string]int64
+	deliveryAttempts  int64
+	eventsDeleted     int64
+	deliveriesPending int64
+	pendingKnown      bool
+}
+
 // snapshot copies the current values so rendering happens outside the lock.
-func (r *Registry) snapshot() (map[string]int64, map[string]int64, int64, int64, bool) {
+func (r *Registry) snapshot() snapshotValues {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -147,5 +179,12 @@ func (r *Registry) snapshot() (map[string]int64, map[string]int64, int64, int64,
 	for key, value := range r.deliveries {
 		deliveries[key] = value
 	}
-	return events, deliveries, r.deliveryAttempts, r.deliveriesPending, r.pendingKnown
+	return snapshotValues{
+		eventsReceived:    events,
+		deliveries:        deliveries,
+		deliveryAttempts:  r.deliveryAttempts,
+		eventsDeleted:     r.eventsDeleted,
+		deliveriesPending: r.deliveriesPending,
+		pendingKnown:      r.pendingKnown,
+	}
 }

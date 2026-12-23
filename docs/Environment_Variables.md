@@ -90,6 +90,16 @@ whole group is killed once the response is read or the attempt times out, so an
 adaptor that spawns its own helpers cannot leave an orphan behind. See
 `Contract.md` seam S-07 for the boundary and `docs/API.md` for the channel kinds.
 
+## Retention
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_RETENTION_DAYS` | No | `30` | How long a stored event is kept, in days. An event whose `create_at_ms` is older than this window is removed by the retention sweep together with its labels and deliveries. Must be positive; there is no "keep forever" value, because unbounded growth is the failure the sweep exists to prevent. |
+| `EVENT_HUB_RETENTION_INTERVAL_MS` | No | `3600000` | How often the retention sweep runs, in milliseconds. Must be positive. |
+| `EVENT_HUB_RETENTION_BATCH_SIZE` | No | `500` | Upper bound on how many events one delete transaction removes, so a large backlog is drained in bounded steps instead of one long transaction that holds the write lock. Must be positive. |
+
+The sweep runs inside the service process on its own worker and is stopped through the same shutdown path as the HTTP server. An event that still has a `pending` delivery is skipped by the sweep: its action has not been attempted yet, and removing the event would silently discard a planned notification. Such an event is picked up by a later sweep once its delivery reaches a terminal status.
+
 ## Action adaptor configuration
 
 Each adaptor is an independent program with its own configuration. The variables

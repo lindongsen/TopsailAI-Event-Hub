@@ -198,6 +198,26 @@ An audit record that cannot be persisted refuses the operation by default
 (`EVENT_HUB_AUDIT_WRITE_FAIL_CLOSED=true`). A discarded audit record is a silent
 loss of the evidence that the operation happened, so the default fails closed.
 
+## Retention
+
+The event store is bounded by a retention sweep that runs inside the service
+process. `EVENT_HUB_RETENTION_DAYS` (default 30) sets the window, measured against
+an event's `create_at_ms`; `EVENT_HUB_RETENTION_INTERVAL_MS` (default one hour)
+sets how often the sweep runs; `EVENT_HUB_RETENTION_BATCH_SIZE` (default 500)
+bounds how many events one delete transaction removes. All three must be positive,
+and there is no "keep forever" value, because an event store that only grows is
+the defect the sweep exists to prevent.
+
+An event that still has a `pending` delivery is skipped by the sweep, so a planned
+notification is never discarded before it has been attempted; a later sweep
+removes it once the delivery reaches a terminal status. The removed count is
+exposed as `event_hub_events_deleted_total` on `/metrics`, so an operator can see
+that the sweep is actually running. A sweep failure is logged and retried on the
+next interval rather than terminating the process.
+
+A deployment that needs a longer window raises `EVENT_HUB_RETENTION_DAYS`; it does
+not disable the sweep.
+
 ## What this deployment does not include
 
 There is no admin role. Every request is authenticated by the `x-external-user-id`

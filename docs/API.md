@@ -134,6 +134,9 @@ Response `200` with `Content-Type: text/plain; version=0.0.4; charset=utf-8`:
 # TYPE event_hub_events_received_total counter
 event_hub_events_received_total{intake_path="direct"} 0
 event_hub_events_received_total{intake_path="signal"} 0
+# HELP event_hub_events_deleted_total Events removed by the retention sweep.
+# TYPE event_hub_events_deleted_total counter
+event_hub_events_deleted_total 0
 # HELP event_hub_deliveries_total Deliveries that reached a terminal status.
 # TYPE event_hub_deliveries_total counter
 event_hub_deliveries_total{status="delivered"} 0
@@ -149,6 +152,7 @@ event_hub_deliveries_pending 0
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `event_hub_events_received_total` | counter | `intake_path` | Events stored, split by the path that produced them. |
+| `event_hub_events_deleted_total` | counter | none | Events removed by the retention sweep. |
 | `event_hub_deliveries_total` | counter | `status` | Deliveries that reached a terminal status. |
 | `event_hub_delivery_attempts_total` | counter | none | Webhook attempts, successful or not. |
 | `event_hub_deliveries_pending` | gauge | none | Deliveries still waiting for a successful attempt. |
@@ -164,6 +168,7 @@ The counting points are:
 | `event_hub_events_received_total` | A direct submission or a promoted signal that stored a new event row. A duplicate stores nothing and is not counted. |
 | `event_hub_delivery_attempts_total` | One HTTP call to a destination, after it returns. A delivery whose event or channel cannot be loaded never reaches a destination and is not counted as an attempt. |
 | `event_hub_deliveries_total` | A delivery whose terminal status was stored, so the metric never claims an outcome the table does not hold. |
+| `event_hub_events_deleted_total` | One retention sweep that removed events, counted once per removed event after the delete transaction commits. |
 
 The gauge is computed from the delivery table on every scrape rather than tracked in memory. A tracked gauge drifts the moment a worker crashes between claiming a row and recording the outcome, and a drifted gauge is worse than no gauge because it looks authoritative.
 

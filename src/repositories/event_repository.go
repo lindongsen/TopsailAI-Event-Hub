@@ -341,3 +341,94 @@ func buildConditions(filter models.ListFilter) ([]string, []any) {
 	}
 	return conditions, args
 }
+
+// DeleteOlderThan removes up to batchSize events whose create_at_ms is older
+// than cutoffMs, together with their labels and deliveries, and returns how many
+// events were removed.
+//
+// The delete is bounded so a large backlog is drained in steps instead of one
+// long transaction that holds the write lock. Dependent rows are removed first
+// inside the same transaction, so the result does not depend on whether the
+// engine enforces ON DELETE CASCADE.
+//
+// An event that still has a pending delivery is skipped: its action has not been
+// attempted yet, and removing the event would silently discard a notification
+// that was planned. Such an event is retried by a later sweep once its delivery
+// reaches a terminal status.
+func (r *EventRepository) DeleteOlderThan(ctx context.Context, cutoffMs int64, batchSize int) (int, error) {
+	if err := r.available(); err != nil {
+		return 0, err
+	}
+	if batchSize <= 0 {
+		return 0, nil
+	}
+
+	tx, err := r.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin retention transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	selectQuery := `
+		SELECT id FROM events
+		WHERE create_at_ms < ` + placeholder(1) + `
+		  AND NOT EXISTS (
+			SELECT 1 FROM deliveries d
+			WHERE d.event_id = events.id AND d.status = ` + placeholder(2) + `
+		  )
+		ORDER BY create_at_ms ASC, id ASC
+		LIMIT ` + placeholder(3)
+
+	rows, err := tx.QueryContext(ctx, selectQuery, cutoffMs, models.DeliveryStatusPending, batchSize)
+	if err != nil {
+		return 0, fmt.Errorf("select expired events: %w", err)
+	}
+
+	ids := make([]string, 0, batchSize)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan expired event: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("iterate expired events: %w", err)
+	}
+	rows.Close()
+
+	if len(ids) == 0 {
+		return 0, nil
+	}
+
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	inList := placeholders(1, len(ids))
+
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM event_labels WHERE event_id IN ("+inList+")", args...); err != nil {
+		return 0, fmt.Errorf("delete expired event labels: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM deliveries WHERE event_id IN ("+inList+")", args...); err != nil {
+		return 0, fmt.Errorf("delete expired deliveries: %w", err)
+	}
+	result, err := tx.ExecContext(ctx,
+		"DELETE FROM events WHERE id IN ("+inList+")", args...)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired events: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete expired events rows affected: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit retention transaction: %w", err)
+	}
+	return int(affected), nil
+}

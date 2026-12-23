@@ -56,6 +56,21 @@ type Config struct {
 	// DeliveryPollIntervalMs is how often the worker looks for pending deliveries.
 	DeliveryPollIntervalMs int `env:"EVENT_HUB_DELIVERY_POLL_INTERVAL_MS" default:"1000"`
 
+	// RetentionDays bounds how long a stored event is kept. An event older than
+	// this many days is removed by the retention sweep, together with its labels
+	// and deliveries, so the store cannot grow without bound. The value is
+	// configuration because the right window depends on the deployment, not on
+	// the code. It must be positive: there is no "keep forever" setting, because
+	// unbounded growth is the failure this mechanism exists to prevent.
+	RetentionDays int `env:"EVENT_HUB_RETENTION_DAYS" default:"30"`
+
+	// RetentionIntervalMs is how often the retention sweep runs.
+	RetentionIntervalMs int `env:"EVENT_HUB_RETENTION_INTERVAL_MS" default:"3600000"`
+
+	// RetentionBatchSize bounds how many events one delete statement removes, so
+	// a large backlog is drained in bounded steps instead of one long
+	// transaction that holds the write lock.
+	RetentionBatchSize int `env:"EVENT_HUB_RETENTION_BATCH_SIZE" default:"500"`
 	// ActionAdaptorManifest names a JSON document mapping a channel kind to the
 	// adaptor binary that performs it.
 	//
@@ -100,6 +115,9 @@ func DefaultConfig() *Config {
 		DeliveryBackoffBaseMs:  1000,
 		DeliveryTimeoutSeconds: 10,
 		DeliveryPollIntervalMs: 1000,
+		RetentionDays:          30,
+		RetentionIntervalMs:    3600000,
+		RetentionBatchSize:     500,
 		LogLevel:               "info",
 		LogOutput:              "stdout",
 		LogMaxSizeMB:           100,
@@ -172,6 +190,9 @@ func applyEnv(cfg *Config) error {
 	cfg.MaxListLimit = getInt("EVENT_HUB_MAX_LIST_LIMIT", cfg.MaxListLimit)
 	cfg.ShutdownTimeoutSeconds = getInt("EVENT_HUB_SHUTDOWN_TIMEOUT_SECONDS", cfg.ShutdownTimeoutSeconds)
 	cfg.DeliveryMaxAttempts = getInt("EVENT_HUB_DELIVERY_MAX_ATTEMPTS", cfg.DeliveryMaxAttempts)
+	cfg.RetentionDays = getInt("EVENT_HUB_RETENTION_DAYS", cfg.RetentionDays)
+	cfg.RetentionIntervalMs = getInt("EVENT_HUB_RETENTION_INTERVAL_MS", cfg.RetentionIntervalMs)
+	cfg.RetentionBatchSize = getInt("EVENT_HUB_RETENTION_BATCH_SIZE", cfg.RetentionBatchSize)
 	cfg.DeliveryBackoffBaseMs = getInt("EVENT_HUB_DELIVERY_BACKOFF_BASE_MS", cfg.DeliveryBackoffBaseMs)
 	cfg.DeliveryTimeoutSeconds = getInt("EVENT_HUB_DELIVERY_TIMEOUT_SECONDS", cfg.DeliveryTimeoutSeconds)
 	cfg.DeliveryPollIntervalMs = getInt("EVENT_HUB_DELIVERY_POLL_INTERVAL_MS", cfg.DeliveryPollIntervalMs)
@@ -225,6 +246,15 @@ func (c *Config) Validate() error {
 	}
 	if c.DeliveryPollIntervalMs <= 0 {
 		return fmt.Errorf("EVENT_HUB_DELIVERY_POLL_INTERVAL_MS must be positive")
+	}
+	if c.RetentionDays <= 0 {
+		return fmt.Errorf("EVENT_HUB_RETENTION_DAYS must be positive")
+	}
+	if c.RetentionIntervalMs <= 0 {
+		return fmt.Errorf("EVENT_HUB_RETENTION_INTERVAL_MS must be positive")
+	}
+	if c.RetentionBatchSize <= 0 {
+		return fmt.Errorf("EVENT_HUB_RETENTION_BATCH_SIZE must be positive")
 	}
 	if c.LogOutput != "stdout" && c.LogOutput != "file" {
 		return fmt.Errorf("EVENT_HUB_LOG_OUTPUT must be 'stdout' or 'file'")
