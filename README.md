@@ -12,6 +12,8 @@ programming_language: go
 
 `event_hub` is a stateless REST microservice, written in Go, that turns risk operations and error logs into stored, queryable events, labels them, and triggers a configured action on the ones that matter. Three actions ship today: a webhook notification, a local message notification, and running a script the deployment owns.
 
+Its core design is two mechanisms and nothing else: a rule that matches a received event and determines the tag or tags it carries, and a policy that selects events by those tags and triggers a behaviour. `netlog-observer`, `conntrack-collector`, `event_hub`, and `notification-proxy` are independent components with no shared vocabulary: a producer sends data and never a tag, and a sibling's terms such as netlog severity or notification routing are not this service's. The boundary rules live in `docs/Contract.md`.
+
 The authoritative acceptance criteria live in `docs/Acceptance_Criteria.md`. This overview is orientation only and must not be treated as a second specification.
 
 ## What problem it solves

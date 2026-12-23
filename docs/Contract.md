@@ -12,6 +12,57 @@ programming_language: go
 
 Principle layer. Defines technical boundaries, cross-boundary behavior, ownership, invariants, and forbidden crossings. Endpoint fields, types, and error codes belong in `docs/API.md`, not here.
 
+## Component boundary
+
+`event_hub` is one independent component among several: `netlog-observer`,
+`conntrack-collector`, `event_hub`, and `notification-proxy`. They have no shared
+process, storage, configuration, or vocabulary. Each has its own owner and its
+own contract, and none of them encodes another's concepts.
+
+- A sibling component reaches `event_hub` only across a seam this document
+  defines: as a producer at intake (S-01), or as the destination of an action
+  (S-07). It never reaches through a shared database, a shared process, or a
+  shared configuration file.
+- The intake boundary does not care who the producer is. `netlog-observer` is a
+  collector: it filters on its own side, with its own rules, and sends what
+  passed its filter to `event_hub` over that boundary. The filtering decision
+  belongs to the collector, not to `event_hub`.
+- A producer's own classification terms stay with the producer. A `netlog`
+  record whose severity is `high` carries `high` as netlog's concept; `event_hub`
+  has no severity vocabulary, and no severity field, enum, default, column, or
+  rule operator assumes one. A rule may match the word `high`, but as an
+  ordinary comparison against what arrived, not because the service knows it.
+- Sibling concerns are not `event_hub`'s concern: netlog severity, the conntrack
+  record format, and `notification-proxy` channel routing are defined and owned
+  elsewhere. None of them may become a field, a column, an enum, a validation
+  rule, or a hardcoded constant here.
+
+## Core design
+
+`event_hub` is about two mechanisms, and everything else in this contract exists
+to support them:
+
+1. **A rule determines tags for a received event.** An operator writes a rule
+   that matches an event by some comparison and the rule determines the tag or
+   tags the event carries. The existing implementation is the label rule: a
+   condition of field-operator-value comparisons, combined with AND, whose match
+   attaches its labels.
+2. **A policy acts on tags.** An operator writes a policy that selects events by
+   tag and triggers a behaviour when one matches. The existing implementation is
+   the action rule: it matches on `label.<key>` and its match produces a
+   delivery attempt.
+
+The design words and the stored identifiers name the same two concepts, with one
+spelling in the API, schema, and code. A *tag* is a **label**: a key-value pair
+attached to an event and matched through `label.<key>`. A *policy* is an
+**action rule**. Neither gets a second spelling.
+
+The tag vocabulary is `event_hub`'s own definition. A producer never sends a tag.
+A tag exists only because a rule of `event_hub` matched and named it, and both
+the name and its meaning belong to that rule. A rule may match a `netlog` record
+whose severity is `high` and assign a tag named `netlog-high`: `high` is netlog's
+term, `netlog-high` is `event_hub`'s tag, and neither depends on the other.
+
 ## Boundary map
 
 ```text
@@ -50,6 +101,7 @@ producer (app / log pipeline)
 - **Error behavior:** a malformed payload is rejected with a client error naming the offending field. A rejected payload is never partially stored.
 - **Timeout and retry:** the producer may retry freely. Idempotency is guaranteed by `(source, id)`, so a retried submission does not duplicate the record.
 - **Compatibility rule:** the four CloudEvents attributes `id`, `source`, `specversion`, `type` are required and stable. Additional attributes are additive.
+- **Producer independence:** who produces does not change this seam. A collector such as `netlog-observer` filters on its own side and sends what passed; `event_hub` does not evaluate or reproduce that filtering, and it does not read the producer's own classification terms as its own. What arrives is ordinary data, compared against by rules, not a vocabulary the service shares.
 - **Owner:** `event_hub`.
 
 ### S-02 Intake to event store
@@ -100,6 +152,7 @@ producer (app / log pipeline)
 - **Exchanged semantics:** three independent rule types, each with its own lifecycle: signal rules decide event creation, label rules attach labels, action rules select a channel. An action rule selects a channel and nothing else; the channel's kind decides the behaviour, and the kind set is owned by the deployment rather than by the caller. See S-07.
 - **Error behavior:** an invalid rule is rejected and not stored. A stored rule takes effect for subsequent evaluations without a restart.
 - **Consistency:** rule changes are read at evaluation time. A rule update does not retroactively reclassify already stored events.
+- **Core of the product:** this seam configures the two mechanisms the product is built on. A rule compares an event and determines the tags it carries; a policy selects events by tag and triggers a behaviour. Everything else in this contract supports those two, and neither may be read as subordinate to another component's concept.
 - **Owner:** `event_hub`.
 
 ### S-07 Event Hub to action adaptor
@@ -134,6 +187,8 @@ producer (app / log pipeline)
 13. **Event, labels, and action intent commit together.** An event row, its label rows, and the delivery rows its action rules selected are written in one transaction. If any of those writes fails the whole transaction rolls back and the submission is reported as a failure, consistent with the fail-closed default. A record that exists without the labels its rules assigned is never left behind, because a silently unlabelled audit record is worse than a retryable failure and makes label evaluation untrustworthy. A record that exists without the delivery rows its action rules selected is never left behind either, because the action would be silently lost while the audit trail looked complete. Both intake paths use this same transaction, so a directly submitted event and a signal-derived event cannot diverge.
 14. **Redaction happens on read, never on write.** Sensitive payload fields are masked in responses and preserved in storage, because an audit record must stay truthful. Redaction matches field names case-insensitively at any depth inside the payload, using a default list extended by configuration rather than replaced by it.
 15. **Behaviour kinds are a closed enumeration owned by the deployment, not by the caller.** An action rule selects a channel and nothing else; it never runs a caller-supplied script and never calls a caller-supplied arbitrary URL. A kind is performed by an external adaptor process, but the set of kinds and the binary that performs each one is fixed at startup from a deployment manifest only the process owner can set. An API caller picks a *kind* and supplies *config*; it can never name a binary. This is what keeps the extension point from becoming a remote-code-execution entry point. The `script` kind preserves that line rather than crossing it: the deployment owns a script directory (`EVENT_HUB_SCRIPT_DIR`), a channel names only a bare executable file name inside it, and an absolute path, a path separator, `..`, a symlink, and a non-executable file are all rejected; no shell is involved, so the caller chooses among scripts the deployment placed there, never a program of its own. Adding a kind is therefore a deployment change plus a product decision, never a configuration value an API caller can invent. The MVP ships three kinds: webhook notification, local message notification, and script execution. The concept and its stored identifiers share one spelling: the table is `action_rules`, the path is `/v1/action-rules`, and the delivery field is `action_rule_id`. The identifier prefix stays `arule_`, which is opaque to callers and reads as an abbreviation of "action rule".
+16. **A tag is defined by `event_hub`, never by a producer.** A producer sends data and a classification of its own, and it never sends a tag. A tag exists because a rule of `event_hub` matched and named it, so both the name and the meaning belong to that rule. A tag may be named after a producer's own term, for example `netlog-high` after netlog's `high` severity, and that name still means what `event_hub`'s rule says it means. No producer's word becomes a tag, a column, or an enum unless a rule of `event_hub` defines it, and reading a producer's vocabulary into storage is not a shortcut that is allowed.
+17. **Sibling components share no vocabulary with `event_hub`.** `netlog-observer`, `conntrack-collector`, `event_hub`, and `notification-proxy` are independent components, and each keeps its own vocabulary: netlog severity, the conntrack record format, and `notification-proxy` channel routing are none of them `event_hub`'s. They reach `event_hub` only across S-01 as a producer or S-07 as an action adaptor, never through a shared database, process, or configuration file. A concept from a sibling that becomes a field, column, enum, validation rule, or constant here is a boundary breach, not an extension.
 
 ## Origin and identity
 
@@ -169,6 +224,8 @@ Consequences that must hold:
 - The label evaluation path must not depend on any action rule existing.
 - The MVP must not present itself as providing caller-scoped isolation. Identity is validated at the boundary but not stored, so every caller reads the same event pool; claiming otherwise would misrepresent the guarantee.
 - The caller identity must never be written into storage, including into a payload field, a label, or a free-text column. Origin fields describe where data came from; smuggling identity into them would make the future permission integration ambiguous.
+- No sibling component may be reached through a shared database, a shared process, or a shared configuration file. `netlog-observer`, `conntrack-collector`, `event_hub`, and `notification-proxy` are independent, and a sibling's concept must never become a field, a column, an enum, a validation rule, or a constant here.
+- `event_hub` must never introduce a severity vocabulary. A producer's severity is data that arrived; the service compares against it as ordinary text and never parses it into an enum, validates it, or ships a default for it.
 
 ## Payload redaction
 
