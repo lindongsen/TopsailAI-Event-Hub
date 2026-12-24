@@ -52,13 +52,53 @@ async function loadEndpoint(name, path) {
   }
 }
 
+const IDENTITY_STORAGE_KEY = "event-hub-identity";
+
+// Toggles the in-page notice that asks the operator for a caller identity.
+function showIdentityNotice(visible) {
+  byId("identity-notice").hidden = !visible;
+}
+
+// Keeps the operator's caller identity in this browser so a reload reuses it.
+function rememberIdentity(value) {
+  const identity = value.trim();
+  try {
+    if (identity) window.localStorage.setItem(IDENTITY_STORAGE_KEY, identity);
+    else window.localStorage.removeItem(IDENTITY_STORAGE_KEY);
+  } catch (error) {
+    console.warn("Caller identity could not be remembered", error);
+  }
+}
+
+// Reads the remembered caller identity, or an empty string when none is stored.
+function readRememberedIdentity() {
+  try {
+    return window.localStorage.getItem(IDENTITY_STORAGE_KEY) || "";
+  } catch (error) {
+    console.warn("Caller identity could not be read", error);
+    return "";
+  }
+}
+
+// Clears the rendered panels so no earlier identity's data stays on screen.
+function resetView() {
+  for (const name of endpointNames) state[name] = { list: [], total: 0, error: "" };
+  for (const id of ["rules-total", "policies-total", "events-total", "deliveries-total"]) byId(id).textContent = "—";
+  for (const id of ["rules-count", "policies-count", "events-count", "deliveries-count"]) byId(id).textContent = "";
+  for (const id of ["rules-list", "policies-list", "events-list", "deliveries-list"]) byId(id).innerHTML = "";
+  for (const panel of ["rules", "policies", "events", "deliveries"]) showError(panel, "");
+}
+
 async function refresh() {
   const identity = byId("identity").value.trim();
   if (!identity) {
     byId("refresh-status").textContent = "Enter a caller identity to load data";
     byId("live-dot").className = "live-dot";
+    showIdentityNotice(true);
+    resetView();
     return;
   }
+  showIdentityNotice(false);
   byId("refresh-status").textContent = "Refreshing…";
   await Promise.all(Object.entries(queryPaths()).map(([name, path]) => loadEndpoint(name, path)));
   render();
@@ -139,8 +179,9 @@ byId("query-form").addEventListener("submit", (event) => {
   scheduleRefresh();
 });
 byId("search").addEventListener("input", renderCards);
-byId("identity").value = window.localStorage.getItem("event-hub-identity") || "";
-byId("identity").addEventListener("change", (event) => window.localStorage.setItem("event-hub-identity", event.target.value.trim()));
+byId("identity").value = readRememberedIdentity();
+byId("identity").addEventListener("input", (event) => rememberIdentity(event.target.value));
+byId("identity").addEventListener("change", (event) => rememberIdentity(event.target.value));
 render();
 refresh();
 scheduleRefresh();

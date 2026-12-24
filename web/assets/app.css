@@ -60,6 +60,7 @@ th, td { padding: 11px 10px; border-bottom: 1px solid var(--line); text-align: l
 th { color: var(--muted); font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; }
 td code { color: var(--muted); font-size: .72rem; }
 .error { margin: 12px 0; padding: 10px 12px; border-left: 3px solid var(--danger); background: #3d171a; color: #ffd5d5; font-size: .82rem; }
+.notice { margin: 0 0 14px; padding: 12px 14px; border-left: 3px solid var(--accent-2); background: #2e2717; color: #ffe3b8; font-size: .88rem; }
 .empty { padding: 28px 10px; color: var(--muted); text-align: center; }
 
 @media (max-width: 1100px) { .query-panel { grid-template-columns: repeat(3, 1fr); } .query-panel button { min-height: 42px; } }

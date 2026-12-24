@@ -63,3 +63,32 @@ func TestWebDashboardRedirectsCanonicalPath(t *testing.T) {
 	require.Equal(t, http.StatusPermanentRedirect, recorder.Code)
 	assert.Equal(t, "/ui/", recorder.Header().Get("Location"))
 }
+
+// TestWebDashboardRemembersCallerIdentity proves the dashboard reuses the
+// identity the operator typed, stores it only in the browser, and ships no
+// default identity that would load data nobody chose.
+func TestWebDashboardRemembersCallerIdentity(t *testing.T) {
+	router := routes.NewRouter(&routes.Dependencies{})
+
+	script := serve(t, router, "/ui/assets/app.js")
+	page := serve(t, router, "/ui/")
+
+	assert.Contains(t, script, `IDENTITY_STORAGE_KEY = "event-hub-identity"`)
+	assert.Contains(t, script, `addEventListener("input"`)
+	assert.Contains(t, script, `addEventListener("change"`)
+	assert.Contains(t, script, `readRememberedIdentity()`)
+	assert.NotContains(t, script, `event-hub-identity") || "operator"`)
+
+	assert.Contains(t, page, `id="identity-notice"`)
+	assert.Contains(t, page, `id="identity"`)
+	assert.NotContains(t, page, `value="operator"`)
+}
+
+// serve reads one dashboard path through the router and returns its body.
+func serve(t *testing.T, router http.Handler, path string) string {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, recorder.Code, path)
+	return recorder.Body.String()
+}

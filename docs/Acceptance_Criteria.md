@@ -214,6 +214,7 @@ Label query must actually be usable, not merely "labels are stored". The specifi
 | A39 | The dashboard supports event, delivery, and free-text rule/policy queries | apply each filter and inspect requests and rows | supported filters are sent to the API; rule and policy text filters are applied in the browser |
 | A40 | Visible data refreshes every five seconds without a page reload | observe requests across two refresh intervals | each data endpoint is requested again and the last-refresh indicator advances |
 | A41 | The dashboard has no direct database access | inspect all files under `web/` and exercise the page | it contains no SQLite client or database path and makes only Event Hub HTTP API requests |
+| A42 | The dashboard reuses the caller identity the operator entered, without inventing one | open the page with an empty browser store, type an identity (without blurring first), reload, and confirm the panels load; then clear the store and reload | the typed identity is remembered and reused on reload with no retyping; an empty identity loads no data and the page states that an identity is required |
 
 ### Group B: reliability
 

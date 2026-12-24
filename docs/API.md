@@ -86,6 +86,8 @@ A caller may supply `X-Request-Id`. When present it is echoed unchanged in the r
 
 Serves the read-only operator dashboard. This static route does not require an identity header; the page asks the operator for an identity and sends it as `x-external-user-id` on every `/v1` data request.
 
+The page remembers the identifier the operator typed in that browser (a `localStorage` entry named `event-hub-identity`), so a reload reuses it instead of asking again. It ships no default identity and requests no data while the field is empty; a notice in the page tells the operator to enter one. The remembered value stays in the browser and is sent only as the request header, so it never reaches storage.
+
 The dashboard reads only these documented APIs: `GET /v1/signal-rules`, `GET /v1/label-rules`, `GET /v1/action-rules`, `GET /v1/events`, and `GET /v1/deliveries`. It never connects to the configured database. It refreshes all panels every five seconds and supports the query parameters documented by the event and delivery list endpoints.
 
 The static assets under `/ui/assets/` are part of the independent `web/` project. Unknown `/ui/` paths return 404 rather than falling back to the dashboard document.

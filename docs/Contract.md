@@ -151,6 +151,7 @@ producer (app / log pipeline)
 - **Transport:** same-origin static assets at `/ui/`, then HTTP GET requests to existing `/v1` endpoints.
 - **Exchanged semantics:** signal rules, label rules, action rules (policies), events with labels (tags), and delivery records as policy trigger status.
 - **Error behavior:** one failed API request is shown on its panel without hiding successful panels; the next five-second poll retries it.
+- **Identity handling:** the caller identity is chosen by the operator in the browser and stays in that browser only; the dashboard ships no default identity, sends the identity only as the documented request header, and requests nothing while the field is empty. The identity never reaches storage, so the seam stores nothing about the operator.
 - **Consistency:** the dashboard is a periodically refreshed view, not a transaction. Each panel reflects its API response from the latest completed poll.
 - **Compatibility rule:** the dashboard consumes only documented HTTP API responses. It never opens SQLite, imports a database client, or reads database files.
 - **Owner:** `event_hub`; the independently structured static project lives under `web/`.
