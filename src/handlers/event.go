@@ -162,6 +162,17 @@ func (h *EventHandler) List(c *gin.Context) {
 	})
 }
 
+// Facets returns the distinct filter values present in stored events, so a
+// client can offer dropdowns instead of free-text filters.
+func (h *EventHandler) Facets(c *gin.Context) {
+	facets, err := h.service.Facets(c.Request.Context())
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	utils.Success(c, facets)
+}
+
 // parseListFilter reads and validates the supported query dimensions.
 func (h *EventHandler) parseListFilter(c *gin.Context) (models.ListFilter, error) {
 	filter := models.ListFilter{

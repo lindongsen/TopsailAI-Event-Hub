@@ -101,3 +101,16 @@ type ListFilter struct {
 	Offset     int
 	Limit      int
 }
+
+// EventFacets holds the distinct filter values present in stored events. It
+// exists so a client can offer dropdowns instead of free-text filters without
+// reading the database itself.
+//
+// Each list is bounded and ordered, so the response is stable across calls and
+// a deployment with many distinct values cannot turn one request into an
+// unbounded read.
+type EventFacets struct {
+	Sources []string `json:"sources"`
+	Types   []string `json:"types"`
+	Labels  []Label  `json:"labels"`
+}

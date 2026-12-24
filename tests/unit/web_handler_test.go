@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"event_hub/src/config"
 	"event_hub/src/routes"
 )
 
@@ -91,4 +92,44 @@ func serve(t *testing.T, router http.Handler, path string) string {
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 	require.Equal(t, http.StatusOK, recorder.Code, path)
 	return recorder.Body.String()
+}
+
+// TestWebDashboardOffersFilterDropdownsAndEventDetail proves the dashboard fills
+// its filter dropdowns from the facets endpoint and shows an event's full record
+// through the detail endpoint.
+func TestWebDashboardOffersFilterDropdownsAndEventDetail(t *testing.T) {
+	router := routes.NewRouter(&routes.Dependencies{})
+
+	script := serve(t, router, "/ui/assets/app.js")
+	page := serve(t, router, "/ui/")
+
+	assert.Contains(t, script, "/v1/events/facets")
+	assert.Contains(t, script, "/v1/events/${encodeURIComponent(eventId)}")
+	assert.Contains(t, script, "openEventDetail")
+	assert.Contains(t, script, "renderEventDetail")
+
+	for _, id := range []string{"source", "type", "label"} {
+		assert.Contains(t, page, `<select id="`+id+`"`)
+	}
+	assert.Contains(t, page, `id="event-detail-panel"`)
+	assert.Contains(t, page, `id="event-detail-body"`)
+}
+
+// TestWebDashboardOffersConfiguredIdentityDropdown proves the deployment's
+// configured caller identities are served to the page and turned into a
+// dropdown, while an unconfigured deployment keeps the free-text field.
+func TestWebDashboardOffersConfiguredIdentityDropdown(t *testing.T) {
+	configured := routes.NewRouter(&routes.Dependencies{Config: &config.Config{
+		DashboardIdentities: []string{"alice", "bob"},
+	}})
+	body := serve(t, configured, "/ui/identities.json")
+	assert.JSONEq(t, `{"identities":["alice","bob"]}`, body)
+
+	script := serve(t, configured, "/ui/assets/app.js")
+	assert.Contains(t, script, "/ui/identities.json")
+	assert.Contains(t, script, "upgradeIdentityToSelect")
+	assert.Contains(t, script, `document.createElement("select")`)
+
+	unconfigured := routes.NewRouter(&routes.Dependencies{})
+	assert.JSONEq(t, `{"identities":[]}`, serve(t, unconfigured, "/ui/identities.json"))
 }

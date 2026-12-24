@@ -302,6 +302,82 @@ func (r *EventRepository) List(ctx context.Context, filter models.ListFilter) ([
 	return events, total, nil
 }
 
+// facetLimit bounds each distinct-value list. A deployment with many distinct
+// sources or label pairs must not turn one facet read into an unbounded scan,
+// and a dropdown with more entries than this is not usable anyway.
+const facetLimit = 200
+
+// Facets returns the distinct filter values present in stored events.
+//
+// Each list is read with GROUP BY plus ORDER BY so the result is deterministic
+// and the database can use the existing indexes on source, type, and
+// (label_key, label_value). The lists are bounded by facetLimit, so a large
+// deployment cannot make this read grow without limit.
+func (r *EventRepository) Facets(ctx context.Context) (*models.EventFacets, error) {
+	if err := r.available(); err != nil {
+		return nil, err
+	}
+
+	sources, err := r.distinctStrings(ctx, "SELECT source FROM events GROUP BY source ORDER BY source ASC LIMIT "+placeholder(1))
+	if err != nil {
+		return nil, fmt.Errorf("list event sources: %w", err)
+	}
+	types, err := r.distinctStrings(ctx, "SELECT type FROM events GROUP BY type ORDER BY type ASC LIMIT "+placeholder(1))
+	if err != nil {
+		return nil, fmt.Errorf("list event types: %w", err)
+	}
+
+	labelQuery := `
+		SELECT label_key, label_value
+		FROM event_labels
+		GROUP BY label_key, label_value
+		ORDER BY label_key ASC, label_value ASC
+		LIMIT ` + placeholder(1)
+	rows, err := r.conn.QueryContext(ctx, labelQuery, facetLimit)
+	if err != nil {
+		return nil, fmt.Errorf("list event labels: %w", err)
+	}
+	defer rows.Close()
+
+	labels := make([]models.Label, 0)
+	for rows.Next() {
+		var label models.Label
+		if err := rows.Scan(&label.Key, &label.Value); err != nil {
+			return nil, fmt.Errorf("scan event label facet: %w", err)
+		}
+		labels = append(labels, label)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate event label facets: %w", err)
+	}
+
+	return &models.EventFacets{Sources: sources, Types: types, Labels: labels}, nil
+}
+
+// distinctStrings runs a single-column distinct query and returns the values.
+// The result is an empty slice rather than nil, so an empty table serialises as
+// an empty array instead of JSON null.
+func (r *EventRepository) distinctStrings(ctx context.Context, query string) ([]string, error) {
+	rows, err := r.conn.QueryContext(ctx, query, facetLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	values := make([]string, 0)
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
 // buildConditions translates a filter into SQL conditions and ordered arguments.
 // Values are always bound as parameters, never interpolated, so a filter value
 // containing quotes or other special characters cannot alter the statement.

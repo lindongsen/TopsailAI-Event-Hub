@@ -149,9 +149,9 @@ producer (app / log pipeline)
 - **Sides:** browser dashboard, `event_hub` query and rule-management APIs.
 - **Direction:** outbound read from the service to the browser.
 - **Transport:** same-origin static assets at `/ui/`, then HTTP GET requests to existing `/v1` endpoints.
-- **Exchanged semantics:** signal rules, label rules, action rules (policies), events with labels (tags), and delivery records as policy trigger status.
+- **Exchanged semantics:** signal rules, label rules, action rules (policies), events with labels (tags), the distinct filter values offered as event dropdowns, one event's full record for the detail view, and delivery records as policy trigger status.
 - **Error behavior:** one failed API request is shown on its panel without hiding successful panels; the next five-second poll retries it.
-- **Identity handling:** the caller identity is chosen by the operator in the browser and stays in that browser only; the dashboard ships no default identity, sends the identity only as the documented request header, and requests nothing while the field is empty. The identity never reaches storage, so the seam stores nothing about the operator.
+- **Identity handling:** the caller identity is chosen by the operator in the browser and stays in that browser only; the dashboard ships no default identity, sends the identity only as the documented request header, and requests nothing while the field is empty. When the deployment configures a caller identity list, the page offers it as a dropdown; the list is deployment configuration, never stored data, and an empty list leaves the free-text field in place. The identity never reaches storage, so the seam stores nothing about the operator.
 - **Consistency:** the dashboard is a periodically refreshed view, not a transaction. Each panel reflects its API response from the latest completed poll.
 - **Compatibility rule:** the dashboard consumes only documented HTTP API responses. It never opens SQLite, imports a database client, or reads database files.
 - **Owner:** `event_hub`; the independently structured static project lives under `web/`.

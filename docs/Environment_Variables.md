@@ -132,6 +132,12 @@ Rotation is implemented in application code through a portable library, so it ne
 
 The built-in list is `password`, `passwd`, `secret`, `client_secret`, `token`, `access_token`, `refresh_token`, `api_key`, `apikey`, `authorization`, `cookie`, `set-cookie`, `private_key`, `credential`, `credentials`, `session_key`. A matched value is replaced with `***` in responses only; the stored payload keeps the original value.
 
+## Web dashboard
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `EVENT_HUB_DASHBOARD_IDENTITIES` | No | Empty | Comma-separated caller identities the dashboard offers as a dropdown, served at `GET /ui/identities.json`. The service stores no identity, so this list is deployment configuration rather than stored data. An empty list keeps the dashboard's free-text identity field. |
+
 ## Test-only variables
 
 | Variable | Required | Default | Description |

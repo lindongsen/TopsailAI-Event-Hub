@@ -142,6 +142,11 @@ func (d *deliveryEventStore) List(_ context.Context, _ models.ListFilter) ([]mod
 	return nil, 0, nil
 }
 
+// Facets is unused by the delivery service.
+func (d *deliveryEventStore) Facets(_ context.Context) (*models.EventFacets, error) {
+	return &models.EventFacets{Sources: []string{}, Types: []string{}, Labels: []models.Label{}}, nil
+}
+
 // deliveryService builds a service over the given fakes.
 func deliveryService(store *fakeDeliveryStore, sender *fakeSender, maxAttempts int) *services.DeliveryService {
 	return services.NewDeliveryService(

@@ -23,6 +23,7 @@ type EventStore interface {
 	Insert(ctx context.Context, event *models.Event) (bool, error)
 	GetByID(ctx context.Context, id string) (*models.Event, error)
 	List(ctx context.Context, filter models.ListFilter) ([]models.Event, int64, error)
+	Facets(ctx context.Context) (*models.EventFacets, error)
 }
 
 // EventService owns event intake and storage. It is the single place where a
@@ -190,6 +191,11 @@ func (s *EventService) Get(ctx context.Context, id string) (*models.Event, error
 // List returns stored events matching the filter plus the total match count.
 func (s *EventService) List(ctx context.Context, filter models.ListFilter) ([]models.Event, int64, error) {
 	return s.repo.List(ctx, filter)
+}
+
+// Facets returns the distinct filter values present in stored events.
+func (s *EventService) Facets(ctx context.Context) (*models.EventFacets, error) {
+	return s.repo.Facets(ctx)
 }
 
 // buildDirectEvent validates the envelope and derives the stored record.

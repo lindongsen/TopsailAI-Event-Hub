@@ -5,6 +5,8 @@ const PAGE_LIMIT = 100;
 const endpointNames = ["signalRules", "labelRules", "policies", "events", "deliveries"];
 const state = Object.fromEntries(endpointNames.map((name) => [name, { list: [], total: 0, error: "" }]));
 let refreshTimer;
+let facetsIdentity = "";
+let detailEventId = "";
 
 const byId = (id) => document.getElementById(id);
 const text = (value) => String(value ?? "");
@@ -52,7 +54,131 @@ async function loadEndpoint(name, path) {
   }
 }
 
+// Replaces the options of one filter dropdown, keeping the current selection
+// when it is still present. The first option is always the empty "all" choice.
+function fillSelect(id, allLabel, values) {
+  const select = byId(id);
+  const selected = select.value;
+  select.innerHTML = `<option value="">${escapeHTML(allLabel)}</option>` +
+    values.map((value) => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`).join("");
+  select.value = values.includes(selected) ? selected : "";
+}
+
+// Loads the distinct filter values once per identity and fills the dropdowns.
+// The facets endpoint is bounded, so this is one small request per identity
+// rather than a scan of the whole event table in the browser.
+async function loadFacets(identity) {
+  if (identity === facetsIdentity) return;
+  try {
+    const facets = await api("/v1/events/facets");
+    fillSelect("source", "All sources", facets.sources || []);
+    fillSelect("type", "All types", facets.types || []);
+    fillSelect("label", "All tags", (facets.labels || []).map((label) => `${label.key}=${label.value}`));
+    facetsIdentity = identity;
+  } catch (error) {
+    console.warn("Event filter values could not be loaded", error);
+  }
+}
+
+// Clears the filter dropdowns back to their "all" option.
+function resetFacets() {
+  fillSelect("source", "All sources", []);
+  fillSelect("type", "All types", []);
+  fillSelect("label", "All tags", []);
+  facetsIdentity = "";
+}
+
+// Shows the detail panel for one event, reading the full record from the API.
+async function openEventDetail(eventId) {
+  detailEventId = eventId;
+  byId("event-detail-panel").hidden = false;
+  byId("event-detail-title").textContent = eventId;
+  byId("event-detail-body").innerHTML = "";
+  showError("event-detail", "");
+  try {
+    const event = await api(`/v1/events/${encodeURIComponent(eventId)}`);
+    if (detailEventId !== eventId) return;
+    renderEventDetail(event);
+  } catch (error) {
+    if (detailEventId !== eventId) return;
+    showError("event-detail", error instanceof Error ? error.message : "Request failed");
+  }
+}
+
+// Renders the full event record, including its payload, in the detail panel.
+function renderEventDetail(event) {
+  const fields = [
+    ["Event ID", event.event_id],
+    ["Cloud event ID", event.cloud_event_id],
+    ["Source", event.source],
+    ["Type", event.type],
+    ["Intake path", event.intake_path],
+    ["Signal rule", event.signal_rule_id || "—"],
+    ["Subject", event.subject || "—"],
+    ["Created", formatTime(event.create_at_ms)],
+    ["Updated", formatTime(event.update_at_ms)],
+  ];
+  const rows = fields.map(([name, value]) => `<tr><th>${escapeHTML(name)}</th><td>${escapeHTML(value ?? "—")}</td></tr>`).join("");
+  const tags = (event.labels || []).map((label) => `<span class="tag">${escapeHTML(label.key)}=${escapeHTML(label.value)}</span>`).join("") || "—";
+  const payload = event.data ? prettyJSON(event.data) : "—";
+  byId("event-detail-body").innerHTML =
+    `<div class="table-wrap"><table><tbody>${rows}<tr><th>Tags</th><td>${tags}</td></tr></tbody></table></div>` +
+    `<h3>Data</h3><pre>${escapeHTML(payload)}</pre>`;
+}
+
+// Formats the stored payload string for display, falling back to the raw text
+// when it is not valid JSON.
+function prettyJSON(value) {
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch (error) {
+    return value;
+  }
+}
+
+// Hides the detail panel and forgets which event it showed.
+function closeEventDetail() {
+  detailEventId = "";
+  byId("event-detail-panel").hidden = true;
+  byId("event-detail-body").innerHTML = "";
+  showError("event-detail", "");
+}
+
 const IDENTITY_STORAGE_KEY = "event-hub-identity";
+
+// Turns the identity field into a dropdown when the deployment configured a
+// caller identity list. The service stores no identity, so the list comes from
+// deployment configuration; an empty list leaves the free-text field in place.
+// A remembered identity that is not in the list is kept as an option so the
+// operator's own browser value is never silently dropped.
+function upgradeIdentityToSelect(identities) {
+  const input = byId("identity");
+  if (!identities.length || input.tagName === "SELECT") return;
+  const select = document.createElement("select");
+  select.id = input.id;
+  select.name = input.name;
+  select.innerHTML = `<option value="">Select caller identity</option>` +
+    identities.map((value) => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`).join("");
+  const remembered = readRememberedIdentity();
+  if (remembered && !identities.includes(remembered)) {
+    select.insertAdjacentHTML("beforeend", `<option value="${escapeHTML(remembered)}">${escapeHTML(remembered)}</option>`);
+  }
+  select.value = remembered;
+  input.replaceWith(select);
+  select.addEventListener("change", (event) => rememberIdentity(event.target.value));
+}
+
+// Reads the deployment's configured caller identities once at startup.
+async function loadIdentities() {
+  try {
+    const response = await fetch("/ui/identities.json", { cache: "no-store" });
+    if (!response.ok) return;
+    const body = await response.json();
+    upgradeIdentityToSelect(Array.isArray(body.identities) ? body.identities : []);
+  } catch (error) {
+    console.warn("Configured caller identities could not be loaded", error);
+  }
+}
 
 // Toggles the in-page notice that asks the operator for a caller identity.
 function showIdentityNotice(visible) {
@@ -87,6 +213,8 @@ function resetView() {
   for (const id of ["rules-count", "policies-count", "events-count", "deliveries-count"]) byId(id).textContent = "";
   for (const id of ["rules-list", "policies-list", "events-list", "deliveries-list"]) byId(id).innerHTML = "";
   for (const panel of ["rules", "policies", "events", "deliveries"]) showError(panel, "");
+  resetFacets();
+  closeEventDetail();
 }
 
 async function refresh() {
@@ -100,6 +228,7 @@ async function refresh() {
   }
   showIdentityNotice(false);
   byId("refresh-status").textContent = "Refreshing…";
+  await loadFacets(identity);
   await Promise.all(Object.entries(queryPaths()).map(([name, path]) => loadEndpoint(name, path)));
   render();
   const failed = endpointNames.filter((name) => state[name].error).length;
@@ -147,8 +276,8 @@ function renderCards() {
 }
 
 function renderEvents() {
-  const rows = state.events.list.map((event) => `<tr><td>${escapeHTML(formatTime(event.create_at_ms))}</td><td><strong>${escapeHTML(event.source)}</strong><br>${escapeHTML(event.type)}</td><td>${(event.labels || []).map((label) => `<span class="tag">${escapeHTML(label.key)}=${escapeHTML(label.value)}</span>`).join("") || "—"}</td><td>${escapeHTML(event.subject || "—")}</td><td><code>${escapeHTML(event.event_id)}</code></td></tr>`);
-  byId("events-list").innerHTML = rows.join("") || '<tr><td colspan="5" class="empty">No matching events</td></tr>';
+  const rows = state.events.list.map((event) => `<tr><td>${escapeHTML(formatTime(event.create_at_ms))}</td><td><strong>${escapeHTML(event.source)}</strong><br>${escapeHTML(event.type)}</td><td>${(event.labels || []).map((label) => `<span class="tag">${escapeHTML(label.key)}=${escapeHTML(label.value)}</span>`).join("") || "—"}</td><td>${escapeHTML(event.subject || "—")}</td><td><code>${escapeHTML(event.event_id)}</code></td><td><button type="button" class="detail-button" data-event-id="${escapeHTML(event.event_id)}">Detail</button></td></tr>`);
+  byId("events-list").innerHTML = rows.join("") || '<tr><td colspan="6" class="empty">No matching events</td></tr>';
   byId("events-count").textContent = `${state.events.list.length} of ${state.events.total}`;
   byId("events-total").textContent = state.events.total;
   showError("events", state.events.error);
@@ -179,9 +308,16 @@ byId("query-form").addEventListener("submit", (event) => {
   scheduleRefresh();
 });
 byId("search").addEventListener("input", renderCards);
+byId("events-list").addEventListener("click", (event) => {
+  const button = event.target.closest(".detail-button");
+  if (button) openEventDetail(button.dataset.eventId);
+});
+byId("event-detail-close").addEventListener("click", closeEventDetail);
 byId("identity").value = readRememberedIdentity();
 byId("identity").addEventListener("input", (event) => rememberIdentity(event.target.value));
 byId("identity").addEventListener("change", (event) => rememberIdentity(event.target.value));
 render();
-refresh();
-scheduleRefresh();
+loadIdentities().then(() => {
+  refresh();
+  scheduleRefresh();
+});

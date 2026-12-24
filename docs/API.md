@@ -88,7 +88,11 @@ Serves the read-only operator dashboard. This static route does not require an i
 
 The page remembers the identifier the operator typed in that browser (a `localStorage` entry named `event-hub-identity`), so a reload reuses it instead of asking again. It ships no default identity and requests no data while the field is empty; a notice in the page tells the operator to enter one. The remembered value stays in the browser and is sent only as the request header, so it never reaches storage.
 
-The dashboard reads only these documented APIs: `GET /v1/signal-rules`, `GET /v1/label-rules`, `GET /v1/action-rules`, `GET /v1/events`, and `GET /v1/deliveries`. It never connects to the configured database. It refreshes all panels every five seconds and supports the query parameters documented by the event and delivery list endpoints.
+### GET /ui/identities.json
+
+Returns the caller identities the deployment configured for the dashboard, as `{"identities": ["..."]}`. The service stores no identity, so this list is deployment configuration (`EVENT_HUB_DASHBOARD_IDENTITIES`) rather than stored data. When the list is non-empty the page turns the identity field into a dropdown; when it is empty the page keeps the free-text field. The route is static content and requires no identity header.
+
+The dashboard reads only these documented APIs: `GET /v1/signal-rules`, `GET /v1/label-rules`, `GET /v1/action-rules`, `GET /v1/events`, `GET /v1/events/facets`, `GET /v1/events/{id}`, and `GET /v1/deliveries`. It never connects to the configured database. It refreshes all panels every five seconds and supports the query parameters documented by the event and delivery list endpoints. The event source, type, and tag filters are dropdowns filled from `GET /v1/events/facets`, and each event row has a Detail action that shows the full record from `GET /v1/events/{id}`.
 
 The static assets under `/ui/assets/` are part of the independent `web/` project. Unknown `/ui/` paths return 404 rather than falling back to the dashboard document.
 
@@ -433,6 +437,33 @@ Returns one stored event. Requires `x-external-user-id`.
 `{id}` is the `event_id` value, for example `evt_be87af053abe52055c6e796f`.
 
 Response `200` with the same event object shown in `GET /v1/events`. Response `404` with code `1003` when no record has that identifier.
+
+### GET /v1/events/facets
+
+Returns the distinct filter values present in stored events, so a client can offer dropdowns instead of free-text filters. Requires `x-external-user-id`.
+
+Each list is read with `GROUP BY` plus `ORDER BY` and bounded to 200 entries, so the response is stable across calls and a deployment with many distinct values cannot turn one request into an unbounded read. An empty store returns empty arrays rather than `null`.
+
+Response `200`:
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "sources": ["app-payments", "app-search"],
+    "types": ["risk.delete", "risk.export"],
+    "labels": [
+      {"key": "risk", "value": "high"},
+      {"key": "team", "value": "core"}
+    ]
+  },
+  "request_id": "req_69dc17f8fdf2675885577574",
+  "timestamp": 1796290721595
+}
+```
+
+The route is registered before `GET /v1/events/{id}`, so the static path is matched first and `facets` is never read as an event identifier.
 
 ## Signals
 
@@ -1163,12 +1194,14 @@ This section states exactly what exists today, so the document never describes a
 | Endpoint | Status |
 |---|---|
 | `GET /ui/` | Implemented. Serves the read-only operator dashboard. |
+| `GET /ui/identities.json` | Implemented. Returns the deployment-configured caller identities offered as the dashboard identity dropdown. |
 | `GET /healthz` | Implemented. |
 | `GET /metrics` | Implemented. Prometheus text exposition, unauthenticated. |
 | `POST /v1/events` | Implemented. `201` on a new record, `200` on a duplicate. |
 | `POST /v1/events/batch` | Implemented. `200` with a per-item outcome. |
 | `GET /v1/events` | Implemented. Filters `type`, `source`, `intake_path`, `label`, `create_at_ms`; paged by `offset` and `limit`. |
 | `GET /v1/events/{id}` | Implemented. `200` or `404`. |
+| `GET /v1/events/facets` | Implemented. Distinct `sources`, `types`, and `labels` present in stored events, each bounded to 200 entries. |
 | `POST /v1/signals` | Implemented. `201` when a rule matched and the event was stored, `200` when no rule matched. |
 | `GET /v1/signal-rules` | Implemented. Returns enabled and disabled rules in evaluation order. |
 | `POST /v1/signal-rules` | Implemented. `201` with the stored rule. |

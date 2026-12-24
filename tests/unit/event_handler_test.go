@@ -34,6 +34,7 @@ func newRouterWithStore(store services.EventStore, failClosed bool) *gin.Engine 
 	v1.POST("/events", handler.Create)
 	v1.POST("/events/batch", handler.CreateBatch)
 	v1.GET("/events", handler.List)
+	v1.GET("/events/facets", handler.Facets)
 	v1.GET("/events/:id", handler.Get)
 	return router
 }
@@ -520,4 +521,48 @@ func TestRedactionLeavesEmptyPayloadUntouched(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
 	assert.Empty(t, envelope.Data.Data)
+}
+
+// TestFacetsReturnsDistinctValues proves the facets endpoint returns the
+// distinct sources, types, and labels the dashboard offers as dropdowns.
+func TestFacetsReturnsDistinctValues(t *testing.T) {
+	store := &fakeStore{facets: &models.EventFacets{
+		Sources: []string{"app-a", "app-b"},
+		Types:   []string{"risk.delete"},
+		Labels:  []models.Label{{Key: "risk", Value: "high"}},
+	}}
+	router := newRouterWithStore(store, true)
+
+	recorder := doRequest(router, http.MethodGet, "/v1/events/facets", "", "user-1")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var envelope struct {
+		Code int                `json:"code"`
+		Data models.EventFacets `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
+	assert.Equal(t, utils.CodeOK, envelope.Code)
+	assert.Equal(t, []string{"app-a", "app-b"}, envelope.Data.Sources)
+	assert.Equal(t, []string{"risk.delete"}, envelope.Data.Types)
+	require.Len(t, envelope.Data.Labels, 1)
+	assert.Equal(t, models.Label{Key: "risk", Value: "high"}, envelope.Data.Labels[0])
+}
+
+// TestFacetsReportsUnavailableOnStoreFailure proves a facet read failure is
+// reported as unavailable instead of an empty dropdown.
+func TestFacetsReportsUnavailableOnStoreFailure(t *testing.T) {
+	store := &fakeStore{facetsErr: errors.New("connection reset")}
+	router := newRouterWithStore(store, true)
+
+	recorder := doRequest(router, http.MethodGet, "/v1/events/facets", "", "user-1")
+	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+}
+
+// TestFacetsRequiresIdentity proves the facets endpoint stays behind the same
+// caller identity gate as the rest of the API.
+func TestFacetsRequiresIdentity(t *testing.T) {
+	router := newRouterWithStore(&fakeStore{}, true)
+
+	recorder := doRequest(router, http.MethodGet, "/v1/events/facets", "", "")
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }

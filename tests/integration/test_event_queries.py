@@ -424,3 +424,59 @@ def test_no_endpoint_modifies_a_stored_event(client, run_source: str) -> None:
     assert after.status == 200
     assert after.data["type"] == before.data["type"]
     assert after.data["update_at_ms"] == before.data["update_at_ms"]
+
+
+def test_facets_report_the_distinct_values_of_stored_events(
+    client, run_source: str
+) -> None:
+    """A43: the facets read lists the distinct sources, types, and labels.
+
+    The dashboard fills its filter dropdowns from this response, so a value that
+    is stored but missing here cannot be chosen, and a value that is listed but
+    not stored would offer an empty result. The run owns its source prefix, so
+    the assertions look for this run's values inside the returned lists rather
+    than expecting the whole table to hold only them.
+    """
+    source = f"{run_source}-a43"
+    create_rule(
+        client,
+        f"{run_source}-a43-rule",
+        [
+            {"field": "source", "operator": "eq", "value": source},
+            {"field": "data.result", "operator": "eq", "value": "fail"},
+        ],
+        {"risk": "high"},
+    )
+    created = client.post(
+        "/v1/events", envelope(source, ids.unique("evt"), "auth.login", {"result": "fail"})
+    )
+    assert created.status == 201, created.body
+
+    facets = client.get("/v1/events/facets")
+    assert facets.status == 200, facets.body
+    assert source in facets.data["sources"]
+    assert "auth.login" in facets.data["types"]
+    assert {"key": "risk", "value": "high"} in facets.data["labels"]
+
+
+def test_facets_require_a_caller_identity(client) -> None:
+    """A43: the facets read is an authenticated data endpoint like the list."""
+    response = client.get("/v1/events/facets", external_id="")
+
+    assert response.status == 401
+    assert response.code == 1002
+
+
+def test_detail_read_carries_the_event_payload(client, run_source: str) -> None:
+    """A44: the detail read returns the stored payload the page displays."""
+    source = f"{run_source}-a44"
+    created = client.post(
+        "/v1/events",
+        envelope(source, ids.unique("evt"), "order.created", {"order": 42, "state": "open"}),
+    )
+    assert created.status == 201, created.body
+
+    detail = client.get(f"/v1/events/{created.data['event_id']}")
+    assert detail.status == 200, detail.body
+    assert detail.data["data"]
+    assert "order" in detail.data["data"]

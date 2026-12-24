@@ -508,3 +508,59 @@ func TestEventRepositoryLabelFilterWithoutMatchReturnsEmpty(t *testing.T) {
 	assert.Equal(t, int64(0), total)
 	assert.Empty(t, events)
 }
+
+// TestEventRepositoryFacetsReturnsDistinctValues proves the facet read returns
+// each distinct source, type, and label pair once, in a stable order.
+func TestEventRepositoryFacetsReturnsDistinctValues(t *testing.T) {
+	repo, conn := newEventRepository(t)
+	firstID := uniqueEventID(t)
+	secondID := uniqueEventID(t)
+	thirdID := uniqueEventID(t)
+	removeEvents(t, conn, firstID, secondID, thirdID)
+
+	now := time.Now().UTC().UnixMilli()
+	first := labelledEvent(firstID, "facet.b", now, models.Label{Key: "risk", Value: "high"})
+	first.Source = "app-b"
+	second := labelledEvent(secondID, "facet.a", now, models.Label{Key: "risk", Value: "high"})
+	second.Source = "app-a"
+	third := labelledEvent(thirdID, "facet.a", now, models.Label{Key: "team", Value: "core"})
+	third.Source = "app-a"
+	for _, event := range []*models.Event{first, second, third} {
+		_, err := repo.Insert(context.Background(), event)
+		require.NoError(t, err)
+	}
+
+	facets, err := repo.Facets(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"app-a", "app-b"}, facets.Sources)
+	assert.Equal(t, []string{"facet.a", "facet.b"}, facets.Types)
+	assert.Equal(t, []models.Label{
+		{Key: "risk", Value: "high"},
+		{Key: "team", Value: "core"},
+	}, facets.Labels)
+}
+
+// TestEventRepositoryFacetsOnEmptyTableReturnsEmptyArrays proves an empty store
+// serialises as empty arrays rather than JSON null, so a dropdown stays usable.
+func TestEventRepositoryFacetsOnEmptyTableReturnsEmptyArrays(t *testing.T) {
+	repo, _ := newEventRepository(t)
+
+	facets, err := repo.Facets(context.Background())
+	require.NoError(t, err)
+	assert.NotNil(t, facets.Sources)
+	assert.NotNil(t, facets.Types)
+	assert.NotNil(t, facets.Labels)
+	assert.Empty(t, facets.Sources)
+	assert.Empty(t, facets.Types)
+	assert.Empty(t, facets.Labels)
+}
+
+// TestEventRepositoryFacetsRejectsNilConnection proves a facet read on a
+// repository without a pool reports the problem instead of panicking.
+func TestEventRepositoryFacetsRejectsNilConnection(t *testing.T) {
+	repo := repositories.NewEventRepository(nil)
+
+	_, err := repo.Facets(context.Background())
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, repositories.ErrRepositoryUnavailable))
+}

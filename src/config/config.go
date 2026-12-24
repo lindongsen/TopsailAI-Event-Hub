@@ -88,12 +88,17 @@ type Config struct {
 	// baseline name and silently weaken the guarantee.
 	RedactFields []string `env:"EVENT_HUB_REDACT_FIELDS"`
 
-	LogLevel      string `env:"EVENT_HUB_LOG_LEVEL" default:"info"`
-	LogOutput     string `env:"EVENT_HUB_LOG_OUTPUT" default:"stdout"`
-	LogFilePath   string `env:"EVENT_HUB_LOG_FILE_PATH" default:""`
-	LogMaxSizeMB  int    `env:"EVENT_HUB_LOG_MAX_SIZE_MB" default:"100"`
-	LogMaxBackups int    `env:"EVENT_HUB_LOG_MAX_BACKUPS" default:"10"`
-	LogMaxAgeDays int    `env:"EVENT_HUB_LOG_MAX_AGE_DAYS" default:"30"`
+	// DashboardIdentities lists the caller identities the dashboard offers as a
+	// dropdown. The service stores no identity, so the candidate list is
+	// deployment configuration rather than a database read. An empty list keeps
+	// the dashboard's free-text identity field, so no deployment breaks.
+	DashboardIdentities []string `env:"EVENT_HUB_DASHBOARD_IDENTITIES"`
+	LogLevel            string   `env:"EVENT_HUB_LOG_LEVEL" default:"info"`
+	LogOutput           string   `env:"EVENT_HUB_LOG_OUTPUT" default:"stdout"`
+	LogFilePath         string   `env:"EVENT_HUB_LOG_FILE_PATH" default:""`
+	LogMaxSizeMB        int      `env:"EVENT_HUB_LOG_MAX_SIZE_MB" default:"100"`
+	LogMaxBackups       int      `env:"EVENT_HUB_LOG_MAX_BACKUPS" default:"10"`
+	LogMaxAgeDays       int      `env:"EVENT_HUB_LOG_MAX_AGE_DAYS" default:"30"`
 
 	// dotEnvFiles records which dotenv files contributed, for startup logging.
 	// It is unexported because it is diagnostic state, not configuration.
@@ -197,6 +202,7 @@ func applyEnv(cfg *Config) error {
 	cfg.DeliveryTimeoutSeconds = getInt("EVENT_HUB_DELIVERY_TIMEOUT_SECONDS", cfg.DeliveryTimeoutSeconds)
 	cfg.DeliveryPollIntervalMs = getInt("EVENT_HUB_DELIVERY_POLL_INTERVAL_MS", cfg.DeliveryPollIntervalMs)
 	cfg.RedactFields = getList("EVENT_HUB_REDACT_FIELDS", cfg.RedactFields)
+	cfg.DashboardIdentities = getList("EVENT_HUB_DASHBOARD_IDENTITIES", cfg.DashboardIdentities)
 	cfg.LogLevel = getString("EVENT_HUB_LOG_LEVEL", cfg.LogLevel)
 	cfg.LogOutput = getString("EVENT_HUB_LOG_OUTPUT", cfg.LogOutput)
 	cfg.ActionAdaptorManifest = getString("EVENT_HUB_ACTION_ADAPTOR_MANIFEST", cfg.ActionAdaptorManifest)

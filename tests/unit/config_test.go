@@ -22,7 +22,7 @@ func clearConfigEnv(t *testing.T) {
 		"EVENT_HUB_MAX_LIST_LIMIT", "EVENT_HUB_SHUTDOWN_TIMEOUT_SECONDS",
 		"EVENT_HUB_DELIVERY_MAX_ATTEMPTS", "EVENT_HUB_DELIVERY_BACKOFF_BASE_MS",
 		"EVENT_HUB_DELIVERY_TIMEOUT_SECONDS", "EVENT_HUB_DELIVERY_POLL_INTERVAL_MS",
-		"EVENT_HUB_REDACT_FIELDS",
+		"EVENT_HUB_REDACT_FIELDS", "EVENT_HUB_DASHBOARD_IDENTITIES",
 		"EVENT_HUB_LOG_LEVEL", "EVENT_HUB_LOG_OUTPUT", "EVENT_HUB_LOG_FILE_PATH",
 		"EVENT_HUB_LOG_MAX_SIZE_MB", "EVENT_HUB_LOG_MAX_BACKUPS", "EVENT_HUB_LOG_MAX_AGE_DAYS",
 		"EVENT_HUB_ACTION_ADAPTOR_MANIFEST",
@@ -231,6 +231,29 @@ func TestRedactFieldsBlankValueKeepsDefault(t *testing.T) {
 	cfg, err := config.LoadFromEnv()
 	require.NoError(t, err)
 	assert.Empty(t, cfg.RedactFields)
+}
+
+// TestDashboardIdentitiesDefaultsToEmpty proves the dashboard ships no candidate
+// identity, because an invented list would offer identities the deployment never
+// declared.
+func TestDashboardIdentitiesDefaultsToEmpty(t *testing.T) {
+	clearConfigEnv(t)
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+	assert.Empty(t, cfg.DashboardIdentities)
+}
+
+// TestDashboardIdentitiesParsesCommaSeparatedList proves the configured
+// candidate identities are split and trimmed, because an operator writes them as
+// one comma-separated value.
+func TestDashboardIdentitiesParsesCommaSeparatedList(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("EVENT_HUB_DASHBOARD_IDENTITIES", " alice , bob ,, ")
+
+	cfg, err := config.LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alice", "bob"}, cfg.DashboardIdentities)
 }
 
 // writeFixture writes a small fixture file.

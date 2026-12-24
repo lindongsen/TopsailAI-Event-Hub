@@ -274,6 +274,34 @@ Returns one stored event. `{id}` is the `event_id` value.
 
 `200` with the same event object shown in `GET /v1/events`, or `404` with `1003`.
 
+### GET /v1/events/facets
+
+Returns the distinct filter values present in stored events, so a client can offer
+dropdowns instead of free-text filters.
+
+Each list is read with `GROUP BY` plus `ORDER BY` and bounded to 200 entries. An
+empty store returns empty arrays rather than `null`.
+
+`200`:
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "sources": ["app-payments", "app-search"],
+    "types": ["risk.delete", "risk.export"],
+    "labels": [
+      {"key": "risk", "value": "high"},
+      {"key": "team", "value": "core"}
+    ]
+  }
+}
+```
+
+The route is registered before `GET /v1/events/{id}`, so the static path is
+matched first and `facets` is never read as an event identifier.
+
 ## Signals
 
 A signal is a raw observation from a log pipeline. It is not an event. It becomes
@@ -865,13 +893,13 @@ Returns stored deliveries matching the query, newest first.
 
 ## Endpoint inventory
 
-Twenty-eight business endpoints. `GET /metrics` is excluded because it is an
+Twenty-nine business endpoints. `GET /metrics` is excluded because it is an
 operator scrape target rather than a business API, and the skill does not wrap it.
 
 | Group | Count | Endpoints |
 |---|---|---|
 | Health | 1 | `GET /healthz` |
-| Events | 4 | `POST /v1/events`, `POST /v1/events/batch`, `GET /v1/events`, `GET /v1/events/{id}` |
+| Events | 5 | `POST /v1/events`, `POST /v1/events/batch`, `GET /v1/events`, `GET /v1/events/facets`, `GET /v1/events/{id}` |
 | Signals | 1 | `POST /v1/signals` |
 | Signal rules | 5 | `GET`, `POST`, `GET /{id}`, `PUT /{id}`, `DELETE /{id}` on `/v1/signal-rules` |
 | Label rules | 5 | `GET`, `POST`, `GET /{id}`, `PUT /{id}`, `DELETE /{id}` on `/v1/label-rules` |

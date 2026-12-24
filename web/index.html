@@ -26,9 +26,21 @@
     <form id="query-form" class="query-panel">
       <label>Caller identity<input id="identity" name="identity" autocomplete="username" required placeholder="operator-id"></label>
       <label>Search rules and policies<input id="search" name="search" type="search" placeholder="name, field, tag…"></label>
-      <label>Event source<input id="source" name="source" placeholder="app-payments"></label>
-      <label>Event type<input id="type" name="type" placeholder="risk.delete"></label>
-      <label>Tag<input id="label" name="label" placeholder="risk=high"></label>
+      <label>Event source
+        <select id="source" name="source">
+          <option value="">All sources</option>
+        </select>
+      </label>
+      <label>Event type
+        <select id="type" name="type">
+          <option value="">All types</option>
+        </select>
+      </label>
+      <label>Tag
+        <select id="label" name="label">
+          <option value="">All tags</option>
+        </select>
+      </label>
       <label>Trigger status
         <select id="status" name="status">
           <option value="">All</option>
@@ -65,7 +77,13 @@
       <article class="panel wide">
         <div class="panel-heading"><div><p class="eyebrow">AUDIT RECORDS</p><h2>Events</h2></div><span id="events-count" class="count"></span></div>
         <div id="events-error" class="error" hidden></div>
-        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Source / type</th><th>Tags</th><th>Subject</th><th>Event ID</th></tr></thead><tbody id="events-list"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Source / type</th><th>Tags</th><th>Subject</th><th>Event ID</th><th>Detail</th></tr></thead><tbody id="events-list"></tbody></table></div>
+      </article>
+
+      <article class="panel wide" id="event-detail-panel" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">EVENT DETAIL</p><h2 id="event-detail-title">Event</h2></div><button type="button" id="event-detail-close">Close</button></div>
+        <div id="event-detail-error" class="error" hidden></div>
+        <div id="event-detail-body" class="detail-body"></div>
       </article>
 
       <article class="panel wide">

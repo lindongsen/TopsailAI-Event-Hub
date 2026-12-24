@@ -139,8 +139,13 @@ func NewRouter(deps *Dependencies) *gin.Engine {
 	router.Use(utils.RequestIDMiddleware())
 
 	// The dashboard document is public static content. Its data requests still
-	// use the authenticated /v1 endpoints below.
-	registerWebDashboard(router)
+	// use the authenticated /v1 endpoints below. The configured caller
+	// identities are handed to the page so its identity field can be a dropdown.
+	var dashboardIdentities []string
+	if deps.Config != nil {
+		dashboardIdentities = deps.Config.DashboardIdentities
+	}
+	registerWebDashboard(router, dashboardIdentities)
 
 	// Health is deliberately unauthenticated: an operator must be able to probe
 	// the service without holding an identity.
@@ -160,6 +165,10 @@ func NewRouter(deps *Dependencies) *gin.Engine {
 		v1.POST("/events", deps.Events.Create)
 		v1.POST("/events/batch", deps.Events.CreateBatch)
 		v1.GET("/events", deps.Events.List)
+		// Facets is registered before the identifier route so the static path is
+		// matched first; it returns the distinct filter values the dashboard
+		// offers as dropdowns.
+		v1.GET("/events/facets", deps.Events.Facets)
 		v1.GET("/events/:id", deps.Events.Get)
 
 		// A signal is evaluated against the enabled rules; only a match produces

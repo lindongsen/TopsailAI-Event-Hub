@@ -25,6 +25,8 @@ type fakeStore struct {
 	listItems  []models.Event
 	listTotal  int64
 	lastFilter models.ListFilter
+	facets     *models.EventFacets
+	facetsErr  error
 }
 
 // Insert records the event and reports the configured error.
@@ -57,6 +59,17 @@ func (f *fakeStore) List(_ context.Context, filter models.ListFilter) ([]models.
 		return nil, 0, f.listErr
 	}
 	return f.listItems, f.listTotal, nil
+}
+
+// Facets returns the configured facets or error.
+func (f *fakeStore) Facets(_ context.Context) (*models.EventFacets, error) {
+	if f.facetsErr != nil {
+		return nil, f.facetsErr
+	}
+	if f.facets == nil {
+		return &models.EventFacets{Sources: []string{}, Types: []string{}, Labels: []models.Label{}}, nil
+	}
+	return f.facets, nil
 }
 
 // validEventJSON is a complete CloudEvents envelope.
