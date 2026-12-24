@@ -13,8 +13,7 @@
 # Optional build arguments:
 #   --build-arg GOPROXY=https://proxy.golang.org,direct
 #
-# Only the paths required to compile the binary are copied (go.mod, go.sum, cmd/,
-# src/). `deploy/` is deliberately never copied, so `.env`, `.env.local` and
+# Only the paths required to compile the binary are copied (go.mod, go.sum, cmd/, src/, web/). `deploy/` is deliberately never copied, so `.env`, `.env.local` and
 # `deploy/*.secrets.env` can never reach any image layer regardless of the root
 # `.dockerignore` contents. Database migrations stay embedded in the binary
 # (`//go:embed migrations/*.sql`); there is no runtime file read, so the image
@@ -38,6 +37,7 @@ RUN go mod download
 
 COPY cmd ./cmd
 COPY src ./src
+COPY web ./web
 
 RUN go build -trimpath -ldflags="-s -w" -o /out/event_hub ./cmd
 

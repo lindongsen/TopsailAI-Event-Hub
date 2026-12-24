@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Read-only Event Hub rules, policies, events, and policy trigger status">
+  <title>Event Hub</title>
+  <link rel="stylesheet" href="/ui/assets/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">EVENT HUB</p>
+      <h1>Operations dashboard</h1>
+      <p class="subtitle">Rules determine tags. Policies act on tags.</p>
+    </div>
+    <div class="refresh-state">
+      <span id="live-dot" class="live-dot" aria-hidden="true"></span>
+      <span id="refresh-status">Waiting for identity</span>
+    </div>
+  </header>
+
+  <main>
+    <form id="query-form" class="query-panel">
+      <label>Caller identity<input id="identity" name="identity" autocomplete="username" required placeholder="operator-id"></label>
+      <label>Search rules and policies<input id="search" name="search" type="search" placeholder="name, field, tag…"></label>
+      <label>Event source<input id="source" name="source" placeholder="app-payments"></label>
+      <label>Event type<input id="type" name="type" placeholder="risk.delete"></label>
+      <label>Tag<input id="label" name="label" placeholder="risk=high"></label>
+      <label>Trigger status
+        <select id="status" name="status">
+          <option value="">All</option>
+          <option value="pending">Pending</option>
+          <option value="delivered">Delivered</option>
+          <option value="dead">Dead</option>
+        </select>
+      </label>
+      <button type="submit">Apply query</button>
+    </form>
+
+    <section class="summary" aria-label="Record totals">
+      <article><span>Rules</span><strong id="rules-total">—</strong></article>
+      <article><span>Policies</span><strong id="policies-total">—</strong></article>
+      <article><span>Events</span><strong id="events-total">—</strong></article>
+      <article><span>Policy triggers</span><strong id="deliveries-total">—</strong></article>
+    </section>
+
+    <section class="grid">
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">CLASSIFICATION</p><h2>Rules</h2></div><span id="rules-count" class="count"></span></div>
+        <p class="panel-note">Signal rules create events. Label rules attach tags.</p>
+        <div id="rules-error" class="error" hidden></div>
+        <div id="rules-list" class="cards"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">TAG → ACTION</p><h2>Policies</h2></div><span id="policies-count" class="count"></span></div>
+        <p class="panel-note">Policies are Event Hub action rules.</p>
+        <div id="policies-error" class="error" hidden></div>
+        <div id="policies-list" class="cards"></div>
+      </article>
+
+      <article class="panel wide">
+        <div class="panel-heading"><div><p class="eyebrow">AUDIT RECORDS</p><h2>Events</h2></div><span id="events-count" class="count"></span></div>
+        <div id="events-error" class="error" hidden></div>
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Source / type</th><th>Tags</th><th>Subject</th><th>Event ID</th></tr></thead><tbody id="events-list"></tbody></table></div>
+      </article>
+
+      <article class="panel wide">
+        <div class="panel-heading"><div><p class="eyebrow">POLICY TRIGGER STATUS</p><h2>Deliveries</h2></div><span id="deliveries-count" class="count"></span></div>
+        <div id="deliveries-error" class="error" hidden></div>
+        <div class="table-wrap"><table><thead><tr><th>Updated</th><th>Status</th><th>Policy</th><th>Event</th><th>Attempts</th><th>Last error</th></tr></thead><tbody id="deliveries-list"></tbody></table></div>
+      </article>
+    </section>
+  </main>
+  <script src="/ui/assets/app.js" defer></script>
+</body>
+</html>

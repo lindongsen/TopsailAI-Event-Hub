@@ -18,16 +18,17 @@ All JSON responses use the unified envelope below. The only exception is a futur
 
 1. [Authentication](#authentication)
 2. [Standard Response Format](#standard-response-format)
-3. [Health](#health)
-4. [Metrics](#metrics)
-5. [Events](#events)
-6. [Signals](#signals)
-7. [Label Rules](#label-rules)
-8. [Channels](#channels)
-9. [Action Rules](#action-rules)
-10. [Deliveries](#deliveries)
-11. [Error Codes](#error-codes)
-12. [Implemented Scope](#implemented-scope)
+3. [Web dashboard](#web-dashboard)
+4. [Health](#health)
+5. [Metrics](#metrics)
+6. [Events](#events)
+7. [Signals](#signals)
+8. [Label Rules](#label-rules)
+9. [Channels](#channels)
+10. [Action Rules](#action-rules)
+11. [Deliveries](#deliveries)
+12. [Error Codes](#error-codes)
+13. [Implemented Scope](#implemented-scope)
 
 ---
 
@@ -76,6 +77,18 @@ Every JSON response uses the same envelope:
 ### Request correlation
 
 A caller may supply `X-Request-Id`. When present it is echoed unchanged in the response header and in the `request_id` field. When absent, the service generates one with the prefix `req_`.
+
+---
+
+## Web dashboard
+
+### GET /ui/
+
+Serves the read-only operator dashboard. This static route does not require an identity header; the page asks the operator for an identity and sends it as `x-external-user-id` on every `/v1` data request.
+
+The dashboard reads only these documented APIs: `GET /v1/signal-rules`, `GET /v1/label-rules`, `GET /v1/action-rules`, `GET /v1/events`, and `GET /v1/deliveries`. It never connects to the configured database. It refreshes all panels every five seconds and supports the query parameters documented by the event and delivery list endpoints.
+
+The static assets under `/ui/assets/` are part of the independent `web/` project. Unknown `/ui/` paths return 404 rather than falling back to the dashboard document.
 
 ---
 
@@ -1147,6 +1160,7 @@ This section states exactly what exists today, so the document never describes a
 
 | Endpoint | Status |
 |---|---|
+| `GET /ui/` | Implemented. Serves the read-only operator dashboard. |
 | `GET /healthz` | Implemented. |
 | `GET /metrics` | Implemented. Prometheus text exposition, unauthenticated. |
 | `POST /v1/events` | Implemented. `201` on a new record, `200` on a duplicate. |

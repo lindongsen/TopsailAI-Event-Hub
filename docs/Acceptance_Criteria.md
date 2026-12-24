@@ -205,6 +205,16 @@ Label query must actually be usable, not merely "labels are stored". The specifi
 | A35 | A caller cannot choose where the service writes through the API | create a `local_notify` channel whose `config.path` is an absolute path, a path containing a separator, a name containing `..`, or a symlink to a file outside the log directory | every case is rejected at channel creation with a reason naming `config.path`; no file outside the deployment-configured log directory is created or modified |
 | A36 | A channel can trigger a deployment-owned script, and a caller still cannot name a program | place an executable script in the directory `EVENT_HUB_SCRIPT_DIR` names, create a `script` channel naming only its bare file name, submit an event a matching label rule labels, and then try channels naming an absolute path, a path with a separator, a `..`, a symlink, a missing file, and a non-executable file | the event is delivered by running the script, the script receives the delivery on stdin and the `EVENT_HUB_*` variables, exit status 0 reaches `delivered`, a non-zero status reaches `dead` with the status and output tail in `last_error`, and every bad name is rejected at channel creation with code `1007` |
 
+### Group A-8: Web dashboard
+
+| ID | Criterion | How to verify | Expected |
+|---|---|---|---|
+| A37 | `GET /ui/` serves a read-only dashboard from the dedicated `web/` project | start the service and request the page | 200 with the dashboard HTML |
+| A38 | The dashboard shows signal rules, label rules, policies (action rules), events with tags, and policy trigger status (deliveries) | seed one record of each kind and load the page | every panel is populated from its matching Event Hub API |
+| A39 | The dashboard supports event, delivery, and free-text rule/policy queries | apply each filter and inspect requests and rows | supported filters are sent to the API; rule and policy text filters are applied in the browser |
+| A40 | Visible data refreshes every five seconds without a page reload | observe requests across two refresh intervals | each data endpoint is requested again and the last-refresh indicator advances |
+| A41 | The dashboard has no direct database access | inspect all files under `web/` and exercise the page | it contains no SQLite client or database path and makes only Event Hub HTTP API requests |
+
 ### Group B: reliability
 
 | ID | Criterion | How to verify | Expected |
@@ -253,7 +263,6 @@ The MVP does not implement the following. **If any of it appears in the MVP, sco
 
 | ID | Not built | Reason |
 |---|---|---|
-| F1 | Web UI | not required for the MVP, and the API is enough to verify the chain |
 | F2 | WeChat and DingTalk channels | this version ships `webhook`, `local_notify`, and `script`; channel breadth comes later through Apprise, Alertmanager, or a deployment script |
 | F3 | Event hash chain and tamper-evident storage | the compliance requirement is unconfirmed, so it is not built yet |
 | F4 | Multi-tenant isolation and permission policy | per D-4 identity is not persisted, and every caller in the MVP shares one event pool; `x-external-user-id` is only a reservation for a future external account and permission system |

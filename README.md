@@ -58,7 +58,7 @@ data source -> signal rule -> label rule -> event storage -> label query
                            action rule -> action delivery
 ```
 
-Deliberately excluded from the MVP: web UI, WeChat/DingTalk channels, tamper-evident hash chain, multi-tenant isolation, HA, event replay, CEL rules, and alert silencing/inhibition/grouping. See section F of `docs/Acceptance_Criteria.md` for the full exclusion list and the reason for each.
+Deliberately excluded from the MVP: WeChat/DingTalk channels, tamper-evident hash chain, multi-tenant isolation, HA, event replay, CEL rules, and alert silencing/inhibition/grouping. See section F of `docs/Acceptance_Criteria.md` for the full exclusion list and the reason for each.
 
 ## Extension seam
 
@@ -87,6 +87,7 @@ event_hub/
     bdd/                # Gherkin acceptance scenarios
   issues/               # defect and gap records
   deploy/               # container build, compose, and deployment guide
+  web/                  # independent static operator dashboard
 ```
 
 ## Storage

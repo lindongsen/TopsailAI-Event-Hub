@@ -138,6 +138,10 @@ func NewRouter(deps *Dependencies) *gin.Engine {
 	router.Use(gin.Recovery())
 	router.Use(utils.RequestIDMiddleware())
 
+	// The dashboard document is public static content. Its data requests still
+	// use the authenticated /v1 endpoints below.
+	registerWebDashboard(router)
+
 	// Health is deliberately unauthenticated: an operator must be able to probe
 	// the service without holding an identity.
 	router.GET("/healthz", deps.Health.Health)

@@ -144,6 +144,17 @@ producer (app / log pipeline)
 - **Consistency:** an event is queryable by label as soon as its creation is reported successful. There is no eventual-consistency window between storage and label visibility.
 - **Owner:** `event_hub`.
 
+### S-05A Web dashboard to query API
+
+- **Sides:** browser dashboard, `event_hub` query and rule-management APIs.
+- **Direction:** outbound read from the service to the browser.
+- **Transport:** same-origin static assets at `/ui/`, then HTTP GET requests to existing `/v1` endpoints.
+- **Exchanged semantics:** signal rules, label rules, action rules (policies), events with labels (tags), and delivery records as policy trigger status.
+- **Error behavior:** one failed API request is shown on its panel without hiding successful panels; the next five-second poll retries it.
+- **Consistency:** the dashboard is a periodically refreshed view, not a transaction. Each panel reflects its API response from the latest completed poll.
+- **Compatibility rule:** the dashboard consumes only documented HTTP API responses. It never opens SQLite, imports a database client, or reads database files.
+- **Owner:** `event_hub`; the independently structured static project lives under `web/`.
+
 ### S-06 Rule configuration boundary
 
 - **Sides:** operator, `event_hub` rule management.
@@ -221,6 +232,7 @@ Consequences that must hold:
 - No service other than `event_hub` writes `event_hub` tables.
 - The delivery worker must not read or write the event store outside its own repository interface.
 - Producers must not write to the database directly; all intake goes through the HTTP boundary.
+- The Web dashboard must not read SQLite or any other database directly; all displayed data comes from documented Event Hub HTTP APIs.
 - The intake path must not depend on the delivery path succeeding.
 - The label evaluation path must not depend on any action rule existing.
 - The MVP must not present itself as providing caller-scoped isolation. Identity is validated at the boundary but not stored, so every caller reads the same event pool; claiming otherwise would misrepresent the guarantee.
