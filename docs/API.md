@@ -92,8 +92,7 @@ The page remembers the identifier the operator typed in that browser (a `localSt
 
 Returns the caller identities the deployment configured for the dashboard, as `{"identities": ["..."]}`. The service stores no identity, so this list is deployment configuration (`EVENT_HUB_DASHBOARD_IDENTITIES`) rather than stored data. When the list is non-empty the page turns the identity field into a dropdown; when it is empty the page keeps the free-text field. The route is static content and requires no identity header.
 
-The dashboard reads only these documented APIs: `GET /v1/signal-rules`, `GET /v1/label-rules`, `GET /v1/action-rules`, `GET /v1/events`, `GET /v1/events/facets`, `GET /v1/events/{id}`, and `GET /v1/deliveries`. It never connects to the configured database. It refreshes all panels every five seconds and supports the query parameters documented by the event and delivery list endpoints. The event source, type, and tag filters are dropdowns filled from `GET /v1/events/facets`, and each event row has a Detail action that shows the full record from `GET /v1/events/{id}`.
-
+The dashboard reads only these documented APIs: `GET /v1/signal-rules`, `GET /v1/label-rules`, `GET /v1/action-rules`, `GET /v1/events`, `GET /v1/events/facets`, `GET /v1/events/{id}`, and `GET /v1/deliveries`. It never connects to the configured database. It refreshes all panels every five seconds and supports the query parameters documented by the event and delivery list endpoints. The event source, type, and tag filters are dropdowns filled from `GET /v1/events/facets`, and each event row has a Detail action that opens a modal dialog showing the full record from `GET /v1/events/{id}`.
 The static assets under `/ui/assets/` are part of the independent `web/` project. Unknown `/ui/` paths return 404 rather than falling back to the dashboard document.
 
 ---

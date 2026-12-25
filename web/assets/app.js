@@ -88,13 +88,15 @@ function resetFacets() {
   facetsIdentity = "";
 }
 
-// Shows the detail panel for one event, reading the full record from the API.
+// Opens the detail modal for one event, reading the full record from the API.
 async function openEventDetail(eventId) {
   detailEventId = eventId;
-  byId("event-detail-panel").hidden = false;
+  byId("event-detail-modal").hidden = false;
+  document.body.classList.add("modal-open");
   byId("event-detail-title").textContent = eventId;
   byId("event-detail-body").innerHTML = "";
   showError("event-detail", "");
+  byId("event-detail-close").focus();
   try {
     const event = await api(`/v1/events/${encodeURIComponent(eventId)}`);
     if (detailEventId !== eventId) return;
@@ -136,10 +138,11 @@ function prettyJSON(value) {
   }
 }
 
-// Hides the detail panel and forgets which event it showed.
+// Closes the detail modal and forgets which event it showed.
 function closeEventDetail() {
   detailEventId = "";
-  byId("event-detail-panel").hidden = true;
+  byId("event-detail-modal").hidden = true;
+  document.body.classList.remove("modal-open");
   byId("event-detail-body").innerHTML = "";
   showError("event-detail", "");
 }
@@ -313,6 +316,12 @@ byId("events-list").addEventListener("click", (event) => {
   if (button) openEventDetail(button.dataset.eventId);
 });
 byId("event-detail-close").addEventListener("click", closeEventDetail);
+byId("event-detail-modal").addEventListener("click", (event) => {
+  if (event.target.closest("[data-modal-close]")) closeEventDetail();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !byId("event-detail-modal").hidden) closeEventDetail();
+});
 byId("identity").value = readRememberedIdentity();
 byId("identity").addEventListener("input", (event) => rememberIdentity(event.target.value));
 byId("identity").addEventListener("change", (event) => rememberIdentity(event.target.value));

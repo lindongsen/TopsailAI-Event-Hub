@@ -80,12 +80,6 @@
         <div class="table-wrap"><table><thead><tr><th>Time</th><th>Source / type</th><th>Tags</th><th>Subject</th><th>Event ID</th><th>Detail</th></tr></thead><tbody id="events-list"></tbody></table></div>
       </article>
 
-      <article class="panel wide" id="event-detail-panel" hidden>
-        <div class="panel-heading"><div><p class="eyebrow">EVENT DETAIL</p><h2 id="event-detail-title">Event</h2></div><button type="button" id="event-detail-close">Close</button></div>
-        <div id="event-detail-error" class="error" hidden></div>
-        <div id="event-detail-body" class="detail-body"></div>
-      </article>
-
       <article class="panel wide">
         <div class="panel-heading"><div><p class="eyebrow">POLICY TRIGGER STATUS</p><h2>Deliveries</h2></div><span id="deliveries-count" class="count"></span></div>
         <div id="deliveries-error" class="error" hidden></div>
@@ -93,6 +87,15 @@
       </article>
     </section>
   </main>
+
+  <div id="event-detail-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-modal-close></div>
+    <article class="panel modal-dialog" id="event-detail-panel" role="dialog" aria-modal="true" aria-labelledby="event-detail-title">
+      <div class="panel-heading"><div><p class="eyebrow">EVENT DETAIL</p><h2 id="event-detail-title">Event</h2></div><button type="button" id="event-detail-close">Close</button></div>
+      <div id="event-detail-error" class="error" hidden></div>
+      <div id="event-detail-body" class="detail-body"></div>
+    </article>
+  </div>
   <script src="/ui/assets/app.js" defer></script>
 </body>
 </html>

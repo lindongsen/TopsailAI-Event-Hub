@@ -125,16 +125,20 @@ await evaluate(`document.querySelector("#events-list .detail-button").click(); t
 await sleep(1200);
 const detail = JSON.parse(
   await evaluate(`JSON.stringify({
-    hidden: document.getElementById("event-detail-panel").hidden,
+    modalHidden: document.getElementById("event-detail-modal").hidden,
+    dialogRole: document.getElementById("event-detail-panel").getAttribute("role"),
+    ariaModal: document.getElementById("event-detail-panel").getAttribute("aria-modal"),
+    backdrop: Boolean(document.querySelector("#event-detail-modal .modal-backdrop")),
     title: document.getElementById("event-detail-title").textContent,
     body: document.getElementById("event-detail-body").textContent,
     error: document.getElementById("event-detail-error").textContent,
   })`),
 );
 check(
-  "Detail opens the panel for the clicked event",
-  detail.hidden === false && detail.title === rows.firstId && detail.error === "",
-  JSON.stringify({ hidden: detail.hidden, title: detail.title, error: detail.error }),
+  "Detail opens a modal dialog for the clicked event",
+  detail.modalHidden === false && detail.dialogRole === "dialog" && detail.ariaModal === "true" &&
+    detail.backdrop === true && detail.title === rows.firstId && detail.error === "",
+  JSON.stringify({ modalHidden: detail.modalHidden, dialogRole: detail.dialogRole, title: detail.title, error: detail.error }),
 );
 check(
   "Detail shows the event payload",
@@ -144,8 +148,22 @@ check(
 
 await evaluate(`document.getElementById("event-detail-close").click(); true`);
 await sleep(200);
-const closed = await evaluate(`document.getElementById("event-detail-panel").hidden`);
-check("Close hides the detail panel", closed === true, `hidden=${closed}`);
+const closed = await evaluate(`document.getElementById("event-detail-modal").hidden`);
+check("Close hides the detail modal", closed === true, `hidden=${closed}`);
+
+await evaluate(`document.querySelector("#events-list .detail-button").click(); true`);
+await sleep(1200);
+await evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); true`);
+await sleep(200);
+const escaped = await evaluate(`document.getElementById("event-detail-modal").hidden`);
+check("Escape closes the detail modal", escaped === true, `hidden=${escaped}`);
+
+await evaluate(`document.querySelector("#events-list .detail-button").click(); true`);
+await sleep(1200);
+await evaluate(`document.querySelector("#event-detail-modal .modal-backdrop").click(); true`);
+await sleep(200);
+const backdropClosed = await evaluate(`document.getElementById("event-detail-modal").hidden`);
+check("Backdrop click closes the detail modal", backdropClosed === true, `hidden=${backdropClosed}`);
 
 chrome.kill();
 const failed = results.filter((entry) => !entry.pass).length;

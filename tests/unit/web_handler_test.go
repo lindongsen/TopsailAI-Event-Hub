@@ -96,7 +96,7 @@ func serve(t *testing.T, router http.Handler, path string) string {
 
 // TestWebDashboardOffersFilterDropdownsAndEventDetail proves the dashboard fills
 // its filter dropdowns from the facets endpoint and shows an event's full record
-// through the detail endpoint.
+// through the detail endpoint in a modal dialog.
 func TestWebDashboardOffersFilterDropdownsAndEventDetail(t *testing.T) {
 	router := routes.NewRouter(&routes.Dependencies{})
 
@@ -107,10 +107,15 @@ func TestWebDashboardOffersFilterDropdownsAndEventDetail(t *testing.T) {
 	assert.Contains(t, script, "/v1/events/${encodeURIComponent(eventId)}")
 	assert.Contains(t, script, "openEventDetail")
 	assert.Contains(t, script, "renderEventDetail")
+	assert.Contains(t, script, "event-detail-modal")
+	assert.Contains(t, script, "Escape")
 
 	for _, id := range []string{"source", "type", "label"} {
 		assert.Contains(t, page, `<select id="`+id+`"`)
 	}
+	assert.Contains(t, page, `id="event-detail-modal"`)
+	assert.Contains(t, page, `role="dialog"`)
+	assert.Contains(t, page, `aria-modal="true"`)
 	assert.Contains(t, page, `id="event-detail-panel"`)
 	assert.Contains(t, page, `id="event-detail-body"`)
 }
