@@ -186,7 +186,7 @@ A kind named in the manifest overrides the default resolution. An unparseable do
 
 ## The script Adaptor
 
-`script` is the adaptor that turns a deployment-owned script into a behaviour kind. It is the smallest useful adaptor and the one to copy when a deployment needs a behaviour the shipped kinds do not provide: sending mail, calling a chat webhook, restarting a service - each is a script in the deployment's script directory.
+`script` is the adaptor that turns a deployment-owned script into a behaviour kind. It is the smallest useful adaptor and the one to copy when a deployment needs a behaviour the shipped kinds do not provide: calling a chat webhook, restarting a service, uploading a report - each is a script in the deployment's script directory.
 
 ### Configuration
 

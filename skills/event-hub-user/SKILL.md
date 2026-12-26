@@ -4,9 +4,10 @@ description: |
   Operate the event_hub event management service for a single caller identity.
   Stores CloudEvents-shaped audit records, promotes raw log signals into events
   through signal rules, classifies events with label rules, and triggers a
-  configured action on matching events through action rules. Three action kinds
-  ship today, a webhook notification, a local message notification, and running a
-  deployment-owned script, and the delivery outcome of every attempt is recorded.
+  configured action on matching events through action rules. Four action kinds
+  ship today, a webhook notification, a local message notification, running a
+  deployment-owned script, and sending an email through a mailbox account the
+  deployment configures, and the delivery outcome of every attempt is recorded.
 
   Use this skill whenever a task involves recording an audit event, ingesting a
   log signal, defining or editing a rule, wiring an action destination, or checking
@@ -105,8 +106,9 @@ rules, action rules, notification channels, and delivery inspection.
 
 `event_hub` is an event management service. It stores what happened, decides
 which occurrences deserve an action, and records whether that action reached its
-destination. Three action kinds ship today, a webhook notification, a local
-message notification, and running a deployment-owned script. It is not a log
+destination. Four action kinds ship today, a webhook notification, a local
+message notification, running a deployment-owned script, and sending an email
+through a mailbox account the deployment configures. It is not a log
 store and not a metrics system: it keeps
 structured records that an operator can query later and prove.
 

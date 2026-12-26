@@ -4,10 +4,12 @@
 Calls POST /v1/channels. A channel is a delivery destination, kept separate from
 an action rule so that one address change is a single edit rather than an edit to
 every rule that uses it. The ``kind`` is one of ``webhook``, ``local_notify``,
-or ``script``, and its ``config`` must satisfy the rule of that kind: a
+``script``, or ``email``, and its ``config`` must satisfy the rule of that kind: a
 ``webhook`` requires ``config.url`` with an http or https scheme and a non-empty
-host, and a ``script`` requires ``config.script`` with a bare file name inside
-the deployment script directory.
+host, a ``script`` requires ``config.script`` with a bare file name inside
+the deployment script directory, and an ``email`` requires ``config.to`` with
+recipient addresses. The mailbox account an ``email`` channel sends through is
+deployment configuration, never a channel field.
 """
 
 from __future__ import annotations

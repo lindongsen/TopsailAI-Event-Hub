@@ -49,7 +49,8 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/event_hub ./cmd
 # channel of that kind.
 COPY adaptors ./adaptors
 RUN mkdir -p /out/adaptors \
-    && cd adaptors/webhook && go build -trimpath -ldflags="-s -w" -o /out/adaptors/event-hub-adaptor-webhook ./cmd/...
+    && cd adaptors/webhook && go build -trimpath -ldflags="-s -w" -o /out/adaptors/event-hub-adaptor-webhook ./cmd/... \
+    && cd ../email && go build -trimpath -ldflags="-s -w" -o /out/adaptors/event-hub-adaptor-email ./cmd/...
 
 # Runtime stage
 FROM alpine:3.20.2
@@ -73,6 +74,7 @@ RUN addgroup -g 1000 -S app && adduser -u 1000 -S -G app app
 
 COPY --from=builder /out/event_hub /app/event_hub
 COPY --from=builder /out/adaptors/event-hub-adaptor-webhook /app/event-hub-adaptor-webhook
+COPY --from=builder /out/adaptors/event-hub-adaptor-email /app/event-hub-adaptor-email
 
 # The service writes no file by default: logs go to stdout and every record lives
 # in the database. EVENT_HUB_LOG_OUTPUT=file is the only mode that needs a writable

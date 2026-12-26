@@ -838,11 +838,13 @@ never delivered.
 A retryable failure leaves `status` at `pending` while `result_status` is already
 `failure`, so the two fields answer different questions. The adaptor decides the
 outcome: a script delivery succeeds when the script exits `0` and fails on any
-other exit status; a webhook delivery succeeds on a `2xx` response.
+other exit status; a webhook delivery succeeds on a `2xx` response; an email
+delivery succeeds when the SMTP server accepts the message.
 
 `result` holds what the adaptor produced for that attempt, bounded to 4096 bytes
 and truncated on a character boundary. For a script delivery it is the script's
-stdout; for a webhook delivery it is the destination's reply body. It is empty
+stdout; for a webhook delivery it is the destination's reply body; for an email
+delivery it is the SMTP server's final reply. It is empty
 when the adaptor produced nothing.
 
 ### Retry policy

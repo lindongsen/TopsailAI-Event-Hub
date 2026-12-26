@@ -1082,7 +1082,7 @@ A `dead` row is kept rather than deleted: it is the evidence that a notification
 | `failure` | The most recent attempt failed, whether or not it will be retried. |
 | (empty) | No attempt has run yet. This is not a third outcome: a delivery that was never attempted has no result to report. |
 
-The outcome is decided by the adaptor that performed the action, by its own semantics: a `script` delivery is a success when the script exits 0 and a failure otherwise; a `webhook` delivery is a success when the destination accepts the request; a `local_notify` delivery is a success when the notification is emitted. The service does not interpret an adaptor's output.
+The outcome is decided by the adaptor that performed the action, by its own semantics: a `script` delivery is a success when the script exits 0 and a failure otherwise; a `webhook` delivery is a success when the destination accepts the request; a `local_notify` delivery is a success when the notification is emitted; an `email` delivery is a success when the SMTP server accepts the message. The service does not interpret an adaptor's output.
 
 `result` holds what the action produced, for example a script's standard output or a destination's reply. It is written together with `result_status`, because both come from the same attempt; writing them separately would let a row claim success with no result or a failure carrying a success output. The value is bounded to 4096 bytes, truncated rune-safely, and must carry no credential because the API returns it.
 
