@@ -550,8 +550,8 @@ A channel is a delivery destination. It is a separate resource from an action ru
 so that one address change is a single edit rather than an edit to every rule that
 uses it.
 
-`event_hub` supports three channel kinds today: `webhook`, `local_notify`, and
-`script`. The kind set is not fixed in the service. A deployment may name any kind in its
+`event_hub` supports four channel kinds today: `webhook`, `local_notify`,
+`script`, and `email`. The kind set is not fixed in the service. A deployment may name any kind in its
 adaptor manifest, but a caller can never name a program: a channel carries a kind
 and configuration, and the deployment decides which adaptor performs it.
 
@@ -561,7 +561,7 @@ and configuration, and the deployment decides which adaptor performs it.
 |---|---|---|
 | `channel_id` | string | Identifier, prefixed `chan_`. |
 | `name` | string | Operator-facing name. Required, non-empty. |
-| `kind` | string | Delivery kind. `webhook`, `local_notify`, and `script` are shipped; a deployment may add more through its adaptor manifest. |
+| `kind` | string | Delivery kind. `webhook`, `local_notify`, `script`, and `email` are shipped; a deployment may add more through its adaptor manifest. |
 | `config` | object | Kind-specific settings, validated by the adaptor that performs the kind. |
 | `enabled` | boolean | Whether the channel may be used. Defaults to `true`. |
 | `create_at_ms` | int64 | Creation time in milliseconds. |
@@ -579,6 +579,21 @@ Configuration keys by kind:
 | `script` | `script` | yes | Bare file name of an executable inside the directory the deployment configures through `EVENT_HUB_SCRIPT_DIR`. An absolute path, a separator, `..`, a symlink, and a non-executable file are rejected. |
 | `script` | `args` | no | JSON array of strings given as a string, for example `"[\"--flag\",\"value\"]"`. Verbatim argv; no shell. At most 32 entries. |
 | `script` | `timeout_seconds` | no | Per-channel budget, capped by the deployment timeout. Defaults to 10 seconds, at most 5 minutes. |
+| `email` | `to` | yes | Comma-separated recipient addresses. At most 20 entries, each at most 320 bytes. A value carrying a line break is rejected. |
+| `email` | `cc` | no | Carbon-copy recipients in the same form and with the same bounds as `to`. |
+| `email` | `subject` | no | Message subject, at most 512 bytes. Defaults to the event type and the event's own subject. A value carrying a line break is rejected. |
+| `email` | `body` | no | Message body, at most 64 KiB. Defaults to a readable summary of the delivery. |
+| `email` | `timeout_seconds` | no | Per-channel budget, capped by the deployment timeout. Defaults to 10 seconds, at most 5 minutes. |
+
+An `email` delivery sends one plain-text message through the mailbox account the
+deployment configured. The account is deployment configuration read by the adaptor
+from its own environment (`EVENT_HUB_EMAIL_SMTP_HOST`, `EVENT_HUB_EMAIL_SMTP_PORT`,
+`EVENT_HUB_EMAIL_USERNAME`, `EVENT_HUB_EMAIL_PASSWORD`, `EVENT_HUB_EMAIL_FROM`,
+`EVENT_HUB_EMAIL_TLS`), so a channel can never name an SMTP host, a username, or a
+password. A server that accepts the message reaches `delivered`; a 5xx reply
+reaches `dead` with the reply in `last_error`; a 4xx reply, a timeout, or a
+transport failure stays `pending` and is retried. The account password never
+appears in `last_error`.
 
 A `script` delivery writes one JSON object to the script's stdin (`delivery_id`,
 `event_id`, `action_rule_id`, `channel_id`, `attempt`, `source`, `type`, `labels`)
@@ -649,8 +664,8 @@ Returns every stored channel, including disabled ones.
 rejected by the adaptor that performs the kind. The message carries the reason the
 adaptor reported, for example `config.url must use http or https` for a `webhook`
 channel, or `config.notifier must be one of desktop, wall, log` for a
-`local_notify` channel, or `config.script must be a file name, not a path` for a
-`script` channel.
+`local_notify` channel, `config.script must be a file name, not a path` for a
+`script` channel, or `config.to is required` for an `email` channel.
 
 ### GET /v1/channels/{id}
 

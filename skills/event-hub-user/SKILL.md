@@ -169,10 +169,13 @@ sent, rather than an unexplained `401`.
 ### Channels and action rules
 
 - Manage notification channels. A channel names a kind, one of `webhook`,
-  `local_notify`, or `script`, plus the configuration that kind requires.
+  `local_notify`, `script`, or `email`, plus the configuration that kind requires.
   A `script` channel names a bare executable file name inside the script
   directory the deployment configures through `EVENT_HUB_SCRIPT_DIR`; an
   absolute path, a separator, and `..` are rejected at channel creation.
+  An `email` channel names only recipients, a subject, and a body: the mailbox
+  account is deployment configuration read by the adaptor from its own
+  environment, so a channel can never name an SMTP host or carry a password.
 - Manage action rules that trigger a behaviour on a matching event. An action rule
   selects a channel, and the channel's kind decides the behaviour.
 - An action rule may match on labels through `label.<key>`; a signal rule and a

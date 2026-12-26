@@ -16,7 +16,7 @@ import (
 // including one Event Hub has never heard of. The list exists so a default
 // resolution can find the shipped adaptors without the operator configuring
 // anything.
-var BuiltinKinds = []string{"webhook", "local_notify", "script"}
+var BuiltinKinds = []string{"webhook", "local_notify", "script", "email"}
 
 // BuiltinPrefix is the executable name prefix of a shipped adaptor.
 //

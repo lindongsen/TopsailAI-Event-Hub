@@ -148,7 +148,7 @@ release:
 # ADAPTOR_KINDS lists the kinds to build and defaults to the kinds Event Hub
 # ships. A deployment that maintains an adaptor elsewhere builds it in its own
 # pipeline and names it in the manifest instead.
-ADAPTOR_KINDS ?= webhook local_notify script
+ADAPTOR_KINDS ?= webhook local_notify script email
 
 build-adaptors:
 	@for kind in $(ADAPTOR_KINDS); do \

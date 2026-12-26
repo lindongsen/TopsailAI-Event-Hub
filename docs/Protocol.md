@@ -95,7 +95,7 @@ The request is the single JSON object an adaptor reads from stdin.
 | `action` | string | Yes | `validate` or `execute`. |
 | `request_id` | string | Yes | Unique identifier for this request. The adaptor must echo it in the response. |
 | `channel` | object | Yes | The channel the action is performed for. |
-| `channel.kind` | string | Yes | The channel kind (e.g., `webhook`, `local_notify`, `script`). |
+| `channel.kind` | string | Yes | The channel kind (e.g., `webhook`, `local_notify`, `script`, `email`). |
 | `channel.name` | string | Yes | The channel name. |
 | `channel.config` | object | Yes | Kind-specific configuration. The adaptor owns the keys and their validation. |
 | `payload` | object | No | The delivery payload. Present only for `execute`. |
@@ -163,6 +163,7 @@ For example:
 - `webhook` → `event-hub-adaptor-webhook`
 - `local_notify` → `event-hub-adaptor-local_notify`
 - `script` → `event-hub-adaptor-script`
+- `email` → `event-hub-adaptor-email`
 
 The deployment manifest maps a kind to the binary that performs it. The manifest is deployment configuration, never an API field.
 
@@ -174,7 +175,8 @@ The manifest is a JSON document mapping a channel kind to the adaptor binary tha
 {
   "webhook": "/opt/bin/event-hub-adaptor-webhook",
   "local_notify": "/opt/bin/event-hub-adaptor-local_notify",
-  "script": "/opt/bin/event-hub-adaptor-script"
+  "script": "/opt/bin/event-hub-adaptor-script",
+  "email": "/opt/bin/event-hub-adaptor-email"
 }
 ```
 
@@ -227,6 +229,40 @@ The same identifiers are exported as environment variables, so a shell script ca
 | Script missing or not executable | permanent failure | `dead` | `failure` |
 
 The script's stdout is the result and is kept in both outcomes, bounded to 4096 bytes. Its stderr is diagnostics and is never parsed as protocol; its tail is attached to the failure reason only, and when stderr is empty the reason falls back to the stdout tail so a script that explains itself on stdout is still diagnosable.
+
+## The email Adaptor
+
+`email` sends one plain-text message through the mailbox account the deployment configured. The account is deployment configuration, read once at adaptor startup from the process environment, and a channel can never name it: a channel that could name an SMTP host, a username, or a password would let any caller with channel-create permission send mail through an account of its choosing and would store the credential in a row the API returns.
+
+### Configuration
+
+| Key | Required | Meaning |
+|---|---|---|
+| `to` | Yes | A comma-separated list of recipient addresses. At most 20 entries, each at most 320 bytes. A value carrying a line break is rejected, because it becomes a header and an SMTP envelope command. |
+| `cc` | No | Carbon-copy recipients in the same form and with the same bounds as `to`. |
+| `subject` | No | The message subject, at most 512 bytes. Defaults to the event type and the event's own subject. A value carrying a line break is rejected. |
+| `body` | No | The message body, at most 64 KiB. Defaults to a readable summary of the delivery: its identifiers, source, type, labels, and payload. |
+| `timeout_seconds` | No | Per-channel bound on one attempt. Defaults to 10 seconds and may not exceed 5 minutes; the request timeout caps it further. |
+
+The mailbox account is read from the adaptor's environment: `EVENT_HUB_EMAIL_SMTP_HOST` (required), `EVENT_HUB_EMAIL_SMTP_PORT` (default 587), `EVENT_HUB_EMAIL_USERNAME`, `EVENT_HUB_EMAIL_PASSWORD`, `EVENT_HUB_EMAIL_FROM` (required), and `EVENT_HUB_EMAIL_TLS` (`starttls` default, `tls`, or `none`). A missing or malformed value refuses startup rather than defaulting, because a mail sender that starts with a wrong account fails at the first delivery, when the notification that mattered is already late. `none` is accepted only for a loopback host, because a credential sent in plaintext to another host is readable by anything on the path. The full table is in `docs/Environment_Variables.md`.
+
+### Execute
+
+The adaptor opens one SMTP session, authenticates with `AUTH PLAIN` when a username is configured, and sends one `text/plain; charset=UTF-8` message. The headers are written by the adaptor rather than by a library so every value that reaches a header is checked for a line break first, which is what keeps a caller-supplied subject from injecting a header of its own. The subject is Q-encoded, the body is normalised to CRLF, and the `Message-ID` carries the request identifier so a reader can correlate the mail with the delivery record.
+
+### Outcome
+
+| Condition | Response | Resulting delivery status |
+|---|---|---|
+| The server accepted the message | ok | `delivered` |
+| 5xx reply from the server | permanent failure, reason carries the reply | `dead` |
+| 4xx reply, timeout, or transport failure | retryable failure | `pending`, retried per policy |
+| The server offers no STARTTLS while `EVENT_HUB_EMAIL_TLS=starttls` | permanent failure, reason names the condition | `dead` |
+| A certificate that does not verify | permanent failure | `dead` |
+| The account password appears in a diagnostic | replaced with `***` before the reason is written | — |
+
+The reason is bounded to 512 bytes and never carries the account password: `net/smtp` does not echo it, and the adaptor scrubs it a second time for a server that quotes the command it received.
+
 
 ## How to Write a New Adaptor
 
