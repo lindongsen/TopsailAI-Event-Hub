@@ -590,10 +590,12 @@ deployment configured. The account is deployment configuration read by the adapt
 from its own environment (`EVENT_HUB_EMAIL_SMTP_HOST`, `EVENT_HUB_EMAIL_SMTP_PORT`,
 `EVENT_HUB_EMAIL_USERNAME`, `EVENT_HUB_EMAIL_PASSWORD`, `EVENT_HUB_EMAIL_FROM`,
 `EVENT_HUB_EMAIL_TLS`), so a channel can never name an SMTP host, a username, or a
-password. A server that accepts the message reaches `delivered`; a 5xx reply
-reaches `dead` with the reply in `last_error`; a 4xx reply, a timeout, or a
-transport failure stays `pending` and is retried. The account password never
-appears in `last_error`.
+password. A server that accepts the message reaches `delivered` with
+`result_status` `success`; a 5xx reply reaches `dead` with the reply in `last_error`
+and `result_status` `failure`; a 4xx reply, a timeout, or a transport failure stays
+`pending` and is retried. The server's final reply, for example
+`250 2.0.0 message accepted`, is kept as `result` in both outcomes, bounded to 4096
+bytes. The account password never appears in `last_error` or `result`.
 
 A `script` delivery writes one JSON object to the script's stdin (`delivery_id`,
 `event_id`, `action_rule_id`, `channel_id`, `attempt`, `source`, `type`, `labels`)

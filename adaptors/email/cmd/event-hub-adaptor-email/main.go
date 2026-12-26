@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"eventhub/adaptorprotocol/protocol"
 )
@@ -458,10 +459,37 @@ func send(ctx context.Context, loaded *settings, requestID string, timeout time.
 		}
 	}
 
-	writer, err := client.Data()
+	response := finishData(client, requestID, loaded, message)
+
+	// Quit is attempted explicitly so the server's answer to the end of the
+	// session is observed; a failure here is not a delivery failure, because the
+	// message has already been accepted or refused.
+	if err := client.Quit(); err != nil {
+		fmt.Fprintf(os.Stderr, "email adaptor: quit SMTP session: %v\n", err)
+	}
+	return response
+}
+
+// finishData sends the message body and reads the server's answer to it.
+//
+// net/smtp's Data writer reads the reply to the end of the message and discards
+// it, so the DATA exchange is driven through the exported textproto connection
+// instead. The reply is the evidence that the message was accepted, which is
+// what the delivery result reports; a refusal carries the same reply in the
+// reason, so an operator sees the server's own words in both outcomes.
+func finishData(client *smtp.Client, requestID string, loaded *settings, message []byte) *protocol.Response {
+	id, err := client.Text.Cmd("DATA")
 	if err != nil {
 		return classify(requestID, loaded, fmt.Errorf("start message data: %w", err))
 	}
+	client.Text.StartResponse(id)
+	_, _, err = client.Text.ReadResponse(354)
+	client.Text.EndResponse(id)
+	if err != nil {
+		return classify(requestID, loaded, fmt.Errorf("start message data: %w", err))
+	}
+
+	writer := client.Text.DotWriter()
 	if _, err := writer.Write(message); err != nil {
 		_ = writer.Close()
 		return classify(requestID, loaded, fmt.Errorf("write message data: %w", err))
@@ -470,13 +498,53 @@ func send(ctx context.Context, loaded *settings, requestID string, timeout time.
 		return classify(requestID, loaded, fmt.Errorf("finish message data: %w", err))
 	}
 
-	// Quit is attempted explicitly so the server's answer to the end of the
-	// session is observed; a failure here is not a delivery failure, because the
-	// message was already accepted.
-	if err := client.Quit(); err != nil {
-		fmt.Fprintf(os.Stderr, "email adaptor: quit SMTP session: %v\n", err)
+	code, reply, err := client.Text.ReadResponse(250)
+	result := scrubResult(smtpReply(code, reply), loaded)
+	if err != nil {
+		response := classify(requestID, loaded, fmt.Errorf("finish message data: %w", err))
+		response.Result = result
+		return response
 	}
-	return protocol.Ok(requestID)
+	response := protocol.Ok(requestID)
+	response.Result = result
+	return response
+}
+
+// smtpReply renders a server reply as the delivery result.
+//
+// The code is kept because it is what makes the reply self-describing: "250
+// 2.0.0 message accepted" says the message was accepted, while the message text
+// alone could be a line from any stage of the session.
+func smtpReply(code int, message string) string {
+	trimmed := strings.TrimSpace(message)
+	switch {
+	case code == 0:
+		return trimmed
+	case trimmed == "":
+		return strconv.Itoa(code)
+	default:
+		return fmt.Sprintf("%d %s", code, trimmed)
+	}
+}
+
+// scrubResult removes the account password from a result and bounds it.
+//
+// The result is stored in the delivery record and returned by the API, so a
+// credential must never reach it. The bound is rune-safe because the stored
+// column is text: a cut inside a multi-byte character would leave invalid UTF-8
+// that PostgreSQL refuses to store.
+func scrubResult(value string, loaded *settings) string {
+	if loaded != nil && loaded.password != "" {
+		value = strings.ReplaceAll(value, loaded.password, maskedValue)
+	}
+	if len(value) <= protocol.MaxResultBytes {
+		return value
+	}
+	cut := protocol.MaxResultBytes
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut]
 }
 
 // dial opens the connection, using TLS from the first byte when the deployment

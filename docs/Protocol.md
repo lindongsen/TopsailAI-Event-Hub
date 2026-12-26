@@ -252,14 +252,16 @@ The adaptor opens one SMTP session, authenticates with `AUTH PLAIN` when a usern
 
 ### Outcome
 
-| Condition | Response | Resulting delivery status |
-|---|---|---|
-| The server accepted the message | ok | `delivered` |
-| 5xx reply from the server | permanent failure, reason carries the reply | `dead` |
-| 4xx reply, timeout, or transport failure | retryable failure | `pending`, retried per policy |
-| The server offers no STARTTLS while `EVENT_HUB_EMAIL_TLS=starttls` | permanent failure, reason names the condition | `dead` |
-| A certificate that does not verify | permanent failure | `dead` |
-| The account password appears in a diagnostic | replaced with `***` before the reason is written | — |
+| Condition | Response | Resulting delivery status | `result_status` |
+|---|---|---|---|
+| The server accepted the message | ok, `result` holds the server's final reply | `delivered` | `success` |
+| 5xx reply from the server | permanent failure, reason carries the reply, `result` holds the reply | `dead` | `failure` |
+| 4xx reply, timeout, or transport failure | retryable failure, `result` holds the reply when one arrived | `pending`, retried per policy | `failure` |
+| The server offers no STARTTLS while `EVENT_HUB_EMAIL_TLS=starttls` | permanent failure, reason names the condition | `dead` | `failure` |
+| A certificate that does not verify | permanent failure | `dead` | `failure` |
+| The account password appears in a diagnostic | replaced with `***` before the reason is written | — | — |
+
+The result is the SMTP server's final reply to the message, for example `250 2.0.0 message accepted`, bounded to 4096 bytes and scrubbed of the account password the same way the reason is. It is kept in both outcomes, because the reply is the evidence of what the server did with the message.
 
 The reason is bounded to 512 bytes and never carries the account password: `net/smtp` does not echo it, and the adaptor scrubs it a second time for a server that quotes the command it received.
 

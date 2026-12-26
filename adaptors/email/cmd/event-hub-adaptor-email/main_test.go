@@ -24,6 +24,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"eventhub/adaptorprotocol/protocol"
 )
@@ -920,5 +921,62 @@ func TestSendWithACancelledContextEndsTheAttempt(t *testing.T) {
 
 	if response.Ok {
 		t.Fatalf("send reported success with a cancelled context")
+	}
+}
+
+// TestExecuteReportsTheServerReplyAsTheResult asserts a successful delivery
+// reports the server's answer to the end of the message, because that reply is
+// the evidence the message was accepted.
+func TestExecuteReportsTheServerReplyAsTheResult(t *testing.T) {
+	server := newFakeServer(t)
+	loaded := settingsFor(server)
+
+	response := handle(loaded, executeRequest(channelWith("oncall@example.test"), `{"type":"risk.delete"}`))
+
+	if !response.Ok {
+		t.Fatalf("execute failed: %s", response.Reason)
+	}
+	if response.Result != "250 2.0.0 message accepted" {
+		t.Fatalf("the result %q does not carry the server reply", response.Result)
+	}
+}
+
+// TestExecuteReportsTheReplyInTheResultOnA4xxDataReply asserts a refusal keeps
+// the server's reply in the result as well as in the reason, so the delivery
+// record shows what the server said in both fields.
+func TestExecuteReportsTheReplyInTheResultOnA4xxDataReply(t *testing.T) {
+	server := newFakeServer(t)
+	server.dataReply = "451 4.3.0 try again later"
+	loaded := settingsFor(server)
+
+	response := handle(loaded, executeRequest(channelWith("oncall@example.test"), `{"type":"risk.delete"}`))
+
+	if response.Ok {
+		t.Fatalf("execute reported success although the server refused the message")
+	}
+	if !strings.Contains(response.Result, "451") {
+		t.Fatalf("the result %q does not carry the server reply", response.Result)
+	}
+	if !strings.Contains(response.Reason, "451") {
+		t.Fatalf("the reason %q does not carry the server reply", response.Reason)
+	}
+}
+
+// TestScrubResultReplacesThePasswordAndBounds asserts a result never carries the
+// account password and is bounded without splitting a multi-byte character.
+func TestScrubResultReplacesThePasswordAndBounds(t *testing.T) {
+	loaded := &settings{password: "s3cret-pass"}
+
+	if got := scrubResult("250 accepted for s3cret-pass", loaded); got != "250 accepted for ***" {
+		t.Fatalf("scrubResult left the password in %q", got)
+	}
+
+	long := strings.Repeat("é", protocol.MaxResultBytes)
+	got := scrubResult(long, loaded)
+	if len(got) > protocol.MaxResultBytes {
+		t.Fatalf("scrubResult returned %d bytes, want at most %d", len(got), protocol.MaxResultBytes)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("scrubResult cut a multi-byte character")
 	}
 }
