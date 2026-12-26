@@ -358,3 +358,4 @@ Neither side may reach across this line: Event Hub never interprets an adaptor's
 - `adaptors/webhook/` — the webhook adaptor (reference implementation).
 - `adaptors/local_notify/` — the local_notify adaptor (reference implementation).
 - `adaptors/script/` — the script adaptor (runs a deployment-owned script and is the smallest template for a new kind).
+- `adaptors/email/` — the email adaptor (sends one plain-text message through a deployment-configured mailbox account; its README explains the account setup and a complete trigger example).
