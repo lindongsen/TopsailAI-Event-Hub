@@ -620,6 +620,10 @@ func classify(requestID string, loaded *settings, err error) *protocol.Response 
 
 	var reply *textproto.Error
 	if errors.As(err, &reply) {
+		// textproto.Error quotes the server's words; the result field renders the
+		// same reply unquoted, so the reason uses that form too and an operator
+		// reads the server's own words the same way in both fields.
+		reason = scrub(strings.Replace(err.Error(), reply.Error(), smtpReply(reply.Code, reply.Msg), 1), loaded)
 		if reply.Code >= 500 {
 			return protocol.Fail(requestID, reason, false)
 		}

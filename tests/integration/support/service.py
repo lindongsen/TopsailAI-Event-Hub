@@ -56,10 +56,17 @@ def wait_until_ready(url: str, timeout: float = READY_TIMEOUT_SECONDS) -> None:
 class Service:
     """Own one service process started by this test run."""
 
-    def __init__(self, binary: Path, url: str, log_path: Path) -> None:
+    def __init__(
+        self,
+        binary: Path,
+        url: str,
+        log_path: Path,
+        env: dict[str, str] | None = None,
+    ) -> None:
         self.binary = binary
         self.url = url
         self.log_path = log_path
+        self.env = env
         self.process: subprocess.Popen | None = None
 
     def start(self) -> None:
@@ -76,6 +83,7 @@ class Service:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                env=self.env,
             )
         finally:
             log.close()
