@@ -248,6 +248,11 @@ make -C adaptors/email test
 make -C adaptors/email lint
 ```
 
+`make -C adaptors/email test` also compiles the binary and drives it the way Event
+Hub does — one JSON request line on stdin, one JSON response line on stdout — so
+the wire contract is proved inside this project. Those checks are skipped under
+`go test -short`.
+
 The binary name is part of the contract: Event Hub resolves a channel kind to a
 binary named `event-hub-adaptor-<kind>` next to the service binary and then on
 `PATH`. A deployment that places the binary elsewhere names it in
