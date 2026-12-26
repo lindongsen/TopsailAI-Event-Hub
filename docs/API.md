@@ -801,7 +801,7 @@ Each kind defines its own configuration keys, and the adaptor that performs the 
 | `script` | `args` | Optional. A JSON array of strings, supplied as a string because every channel `config` value is a string, for example `"args": "[\"--flag\",\"value\"]"`. At most 32 entries, each at most 4096 bytes. The entries become argv verbatim; no shell parses them. |
 | `script` | `timeout_seconds` | Optional. Per-channel bound on one attempt, capped by the deployment timeout. Defaults to 10 seconds and may not exceed 5 minutes. |
 
-A `script` delivery runs the named file as a child process in its own process group and writes one JSON object to the script's stdin describing the delivery: `delivery_id`, `event_id`, `action_rule_id`, `channel_id`, `attempt`, `source`, `type`, and the event's `labels` as an array of `{key, value}`. The same identifiers are exported as `EVENT_HUB_DELIVERY_ID`, `EVENT_HUB_EVENT_ID`, `EVENT_HUB_ACTION_RULE_ID`, `EVENT_HUB_CHANNEL_ID`, `EVENT_HUB_ATTEMPT`, `EVENT_HUB_SOURCE`, and `EVENT_HUB_TYPE`, for scripts that read the environment instead of stdin. Exit status 0 means the delivery succeeded and the delivery reaches `delivered`. A non-zero exit is permanent, because the script made a decision, so `last_error` carries the exit status and the tail of the script's output, and the delivery reaches `dead`. Exceeding the time budget is retryable, and the whole process group is killed, never just the direct child.
+A `script` delivery runs the named file as a child process in its own process group and writes one JSON object to the script's stdin describing the delivery: `delivery_id`, `event_id`, `action_rule_id`, `channel_id`, `attempt`, `source`, `type`, and the event's `labels` as an array of `{key, value}`. The same identifiers are exported as `EVENT_HUB_DELIVERY_ID`, `EVENT_HUB_EVENT_ID`, `EVENT_HUB_ACTION_RULE_ID`, `EVENT_HUB_CHANNEL_ID`, `EVENT_HUB_ATTEMPT`, `EVENT_HUB_SOURCE`, and `EVENT_HUB_TYPE`, for scripts that read the environment instead of stdin. The script's exit status decides the outcome: exit status 0 means the delivery succeeded, so `result_status` is `success` and the delivery reaches `delivered`; a non-zero exit is permanent, because the script made a decision, so `result_status` is `failure`, `last_error` carries the exit status and the tail of the script's diagnostics, and the delivery reaches `dead`. The script's standard output is kept as `result` in both cases, bounded to 4096 bytes; its standard error is diagnostics and is never parsed as protocol, and its tail is attached to the failure reason only. Exceeding the time budget is retryable, and the whole process group is killed, never just the direct child.
 
 Configuration is validated when the channel is stored, not when a delivery is attempted: discovering a malformed address during an incident is too late, because the notification that mattered is already lost. The service asks the adaptor to validate, so a kind-specific rule is stated once, in the adaptor that enforces it, rather than duplicated in the service.
 
@@ -1047,6 +1047,8 @@ A delivery row is created only by the intake path, inside the transaction that s
 | `status` | string | `pending`, `delivered`, or `dead`. |
 | `attempts` | int | Attempts consumed so far. Incremented when a worker claims the row, before the HTTP call. |
 | `last_error` | string | Reason of the most recent failure, empty after a success. |
+| `result_status` | string | Outcome of the most recent attempt: `success`, `failure`, or empty when no attempt has run yet. |
+| `result` | string | What the action produced, for example a script's standard output or a destination's reply. Bounded to 4096 bytes and carries no credential, because the API returns it. |
 | `create_at_ms` | int64 | Creation time in milliseconds. |
 | `update_at_ms` | int64 | Last update time in milliseconds. |
 | `next_attempt_at_ms` | int64 | Earliest time the next attempt may run. `0` means immediately eligible. |
@@ -1062,6 +1064,20 @@ A delivery row is created only by the intake path, inside the transaction that s
 There is no `retrying` status. A retryable failure leaves the row `pending` and increments `attempts`, so the count of `pending` rows is exactly the backlog an operator can act on.
 
 A `dead` row is kept rather than deleted: it is the evidence that a notification was never delivered, and deleting it would erase the only trace of the loss.
+
+### Delivery result status
+
+`result_status` answers what the most recent attempt actually did, while `status` answers whether the attempt series is finished. They are separate fields because a retryable failure leaves the row `pending` while the attempt itself already failed.
+
+| Result status | Meaning |
+|---|---|
+| `success` | The most recent attempt succeeded. |
+| `failure` | The most recent attempt failed, whether or not it will be retried. |
+| (empty) | No attempt has run yet. This is not a third outcome: a delivery that was never attempted has no result to report. |
+
+The outcome is decided by the adaptor that performed the action, by its own semantics: a `script` delivery is a success when the script exits 0 and a failure otherwise; a `webhook` delivery is a success when the destination accepts the request; a `local_notify` delivery is a success when the notification is emitted. The service does not interpret an adaptor's output.
+
+`result` holds what the action produced, for example a script's standard output or a destination's reply. It is written together with `result_status`, because both come from the same attempt; writing them separately would let a row claim success with no result or a failure carrying a success output. The value is bounded to 4096 bytes, truncated rune-safely, and must carry no credential because the API returns it.
 
 ### Retry policy
 
@@ -1125,7 +1141,9 @@ Returns stored deliveries matching the query, newest first. Requires `x-external
 |---|---|
 | `event_id` | Only deliveries of this event. |
 | `channel_id` | Only deliveries to this channel. |
+| `action_rule_id` | Only deliveries selected by this action rule. |
 | `status` | Only deliveries in this status. |
+| `result_status` | Only deliveries whose most recent attempt has this outcome: `success` or `failure`. Any other value is refused with `400` and code `1001`, because an unknown value would silently match nothing and read as "no failures" to an operator looking for them. |
 | `offset` | Page offset, default `0`. |
 | `limit` | Page size, default `20`, clamped to `100`. A value above the cap is clamped silently rather than rejected. |
 
@@ -1145,6 +1163,8 @@ Response `200`:
         "status": "pending",
         "attempts": 1,
         "last_error": "connection refused",
+        "result_status": "failure",
+        "result": "",
         "create_at_ms": 1796295882262,
         "update_at_ms": 1796295883262
       }
@@ -1158,7 +1178,7 @@ Response `200`:
 }
 ```
 
-Response `400` with code `1001` when `limit` is not a positive integer or `offset` is negative.
+Response `400` with code `1001` when `limit` is not a positive integer, `offset` is negative, or `result_status` is neither `success` nor `failure`.
 
 Response `503` with code `1006` when the delivery store is unreachable.
 
@@ -1222,7 +1242,7 @@ This section states exactly what exists today, so the document never describes a
 | `GET /v1/action-rules/{id}` | Implemented. `200` or `404`. |
 | `PUT /v1/action-rules/{id}` | Implemented. `200` or `404`. |
 | `DELETE /v1/action-rules/{id}` | Implemented. `200` or `404`. |
-| `GET /v1/deliveries` | Implemented. Filters `event_id`, `channel_id`, `status`; paged by `offset` and `limit`. |
+| `GET /v1/deliveries` | Implemented. Filters `event_id`, `channel_id`, `action_rule_id`, `status`, `result_status`; paged by `offset` and `limit`. |
 | `GET /v1/deliveries/{id}` | Implemented. `200` or `404`. |
 
 Every endpoint above requires `x-external-user-id` except `GET /healthz` and `GET /metrics`, and every one returns the unified envelope. None of them accepts a bearer token.

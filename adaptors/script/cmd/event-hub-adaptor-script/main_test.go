@@ -494,9 +494,93 @@ func TestLockedTailKeepsTheLastBytes(t *testing.T) {
 
 // TestClassifyExitReportsSuccessOnZero asserts a zero exit is the only success.
 func TestClassifyExitReportsSuccessOnZero(t *testing.T) {
-	response := classifyExit("req-10", "/tmp/x.sh", nil, &lockedTail{limit: 8})
+	response := classifyExit("req-10", "/tmp/x.sh", nil, &headBuffer{limit: 8}, &lockedTail{limit: 8})
 	if !response.Ok {
 		t.Fatalf("classifyExit(nil) ok = false, want true")
+	}
+}
+
+// TestExecuteReportsStdoutAsTheResultOnSuccess asserts a successful script's
+// standard output is the result of the action, because that is what the script
+// produced and what an operator needs to see without re-running it.
+func TestExecuteReportsStdoutAsTheResultOnSuccess(t *testing.T) {
+	loaded := newSettings(t)
+	name := writeScript(t, loaded.scriptDir, "report.sh",
+		"#!/bin/sh\necho 'ticket-4711'\nexit 0\n")
+
+	response := execute(loaded, &protocol.Request{
+		RequestID: "req-13",
+		Channel:   channelWith(name),
+		TimeoutMs: 5000,
+	})
+
+	if !response.Ok {
+		t.Fatalf("execute() ok = false, want true (reason %q)", response.Reason)
+	}
+	if response.Result != "ticket-4711" {
+		t.Fatalf("execute() result = %q, want %q", response.Result, "ticket-4711")
+	}
+}
+
+// TestExecuteKeepsStdoutAndStderrApart asserts a failure reason carries the
+// diagnostic from stderr while the result carries what the script printed on
+// stdout, so the two streams are not merged into one field.
+func TestExecuteKeepsStdoutAndStderrApart(t *testing.T) {
+	loaded := newSettings(t)
+	name := writeScript(t, loaded.scriptDir, "split.sh",
+		"#!/bin/sh\necho 'partial work'\necho 'the reason it failed' >&2\nexit 4\n")
+
+	response := execute(loaded, &protocol.Request{
+		RequestID: "req-14",
+		Channel:   channelWith(name),
+		TimeoutMs: 5000,
+	})
+
+	if response.Ok {
+		t.Fatal("execute() ok = true, want false for a non-zero exit")
+	}
+	if response.Result != "partial work" {
+		t.Fatalf("execute() result = %q, want %q", response.Result, "partial work")
+	}
+	if !strings.Contains(response.Reason, "the reason it failed") {
+		t.Fatalf("execute() reason %q does not carry the stderr diagnostic", response.Reason)
+	}
+	if strings.Contains(response.Reason, "partial work") {
+		t.Fatalf("execute() reason %q carries stdout, want only the stderr diagnostic", response.Reason)
+	}
+}
+
+// TestExecuteFallsBackToStdoutInTheReason asserts a script that explains itself
+// only on stdout still gets its output into the failure reason, so a failure is
+// never reported as "no output" while the script did print something.
+func TestExecuteFallsBackToStdoutInTheReason(t *testing.T) {
+	loaded := newSettings(t)
+	name := writeScript(t, loaded.scriptDir, "stdout-only.sh",
+		"#!/bin/sh\necho 'the destination refused the payload'\nexit 2\n")
+
+	response := execute(loaded, &protocol.Request{
+		RequestID: "req-15",
+		Channel:   channelWith(name),
+		TimeoutMs: 5000,
+	})
+
+	if response.Ok {
+		t.Fatal("execute() ok = true, want false")
+	}
+	if !strings.Contains(response.Reason, "the destination refused the payload") {
+		t.Fatalf("execute() reason %q does not carry the stdout output", response.Reason)
+	}
+}
+
+// TestHeadBufferKeepsTheHead asserts the result buffer is bounded and keeps the
+// beginning, because a result is read from its start.
+func TestHeadBufferKeepsTheHead(t *testing.T) {
+	head := &headBuffer{limit: 8}
+	if _, err := head.Write([]byte("abcdefghij")); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+	if got := head.String(); got != "abcdefgh" {
+		t.Fatalf("String() = %q, want the first 8 bytes %q", got, "abcdefgh")
 	}
 }
 

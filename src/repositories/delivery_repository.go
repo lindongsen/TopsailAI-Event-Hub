@@ -104,7 +104,8 @@ func (r *DeliveryRepository) ClaimPending(ctx context.Context, limit, maxAttempt
 
 	selectQuery := `
 		SELECT id, event_id, action_rule_id, channel_id, status, attempts,
-		       last_error, create_at_ms, update_at_ms, next_attempt_at_ms
+		       last_error, create_at_ms, update_at_ms, next_attempt_at_ms,
+		       result_status, result
 		FROM deliveries
 		WHERE status = $1 AND attempts < $2 AND next_attempt_at_ms <= $3
 		ORDER BY create_at_ms ASC, id ASC
@@ -126,7 +127,7 @@ func (r *DeliveryRepository) ClaimPending(ctx context.Context, limit, maxAttempt
 		if err := rows.Scan(&delivery.ID, &delivery.EventID, &delivery.ActionRuleID,
 			&delivery.ChannelID, &delivery.Status, &delivery.Attempts,
 			&delivery.LastError, &delivery.CreateAtMs, &delivery.UpdateAtMs,
-			&delivery.NextAttemptAtMs); err != nil {
+			&delivery.NextAttemptAtMs, &delivery.ResultStatus, &delivery.Result); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan pending delivery: %w", err)
 		}
@@ -162,8 +163,12 @@ func (r *DeliveryRepository) ClaimPending(ctx context.Context, limit, maxAttempt
 }
 
 // MarkDelivered records a successful attempt.
-func (r *DeliveryRepository) MarkDelivered(ctx context.Context, id string, nowMs int64) error {
-	return r.updateStatus(ctx, id, models.DeliveryStatusDelivered, "", nowMs)
+//
+// The result status is derived from the transition rather than passed in, so the
+// stored outcome can never disagree with the status it was written with: a
+// delivered row is a success and nothing else.
+func (r *DeliveryRepository) MarkDelivered(ctx context.Context, id, result string, nowMs int64) error {
+	return r.updateStatus(ctx, id, models.DeliveryStatusDelivered, models.DeliveryResultSuccess, "", result, nowMs)
 }
 
 // MarkRetry records a failed attempt that stays pending for another try.
@@ -172,24 +177,21 @@ func (r *DeliveryRepository) MarkDelivered(ctx context.Context, id string, nowMs
 // of deliveries still waiting for a successful attempt. nextAttemptAtMs is the
 // earliest time the next attempt may run, which is how the backoff is enforced:
 // the claim query skips a row until that moment arrives.
-func (r *DeliveryRepository) MarkRetry(ctx context.Context, id, lastError string, nowMs, nextAttemptAtMs int64) error {
+func (r *DeliveryRepository) MarkRetry(ctx context.Context, id, lastError, result string, nowMs, nextAttemptAtMs int64) error {
 	if err := r.available(); err != nil {
 		return err
 	}
 
 	const query = `
 		UPDATE deliveries
-		SET status = $2, last_error = $3, update_at_ms = $4, next_attempt_at_ms = $5
+		SET status = $2, last_error = $3, update_at_ms = $4, next_attempt_at_ms = $5,
+		    result_status = $6, result = $7
 		WHERE id = $1`
 
-	result, err := r.conn.ExecContext(ctx, query, id, models.DeliveryStatusPending, lastError, nowMs, nextAttemptAtMs)
+	affected, err := r.execUpdate(ctx, query, id, models.DeliveryStatusPending, lastError,
+		nowMs, nextAttemptAtMs, models.DeliveryResultFailure, result)
 	if err != nil {
-		return fmt.Errorf("update delivery %s: %w", id, err)
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("update delivery rows affected: %w", err)
+		return err
 	}
 	if affected == 0 {
 		return ErrDeliveryNotFound
@@ -201,34 +203,47 @@ func (r *DeliveryRepository) MarkRetry(ctx context.Context, id, lastError string
 //
 // A dead delivery is kept rather than deleted: it is the evidence that an action
 // was never delivered, and deleting it would erase the only trace of the loss.
-func (r *DeliveryRepository) MarkDead(ctx context.Context, id, lastError string, nowMs int64) error {
-	return r.updateStatus(ctx, id, models.DeliveryStatusDead, lastError, nowMs)
+func (r *DeliveryRepository) MarkDead(ctx context.Context, id, lastError, result string, nowMs int64) error {
+	return r.updateStatus(ctx, id, models.DeliveryStatusDead, models.DeliveryResultFailure, lastError, result, nowMs)
 }
 
 // updateStatus writes one status transition that needs no retry schedule.
-func (r *DeliveryRepository) updateStatus(ctx context.Context, id, status, lastError string, nowMs int64) error {
+//
+// resultStatus is passed in rather than derived from status because the two
+// transitions that reach here disagree: a delivered row is a success, while a
+// dead row is a failure. Deriving it would make one of the two wrong.
+func (r *DeliveryRepository) updateStatus(ctx context.Context, id, status, resultStatus, lastError, result string, nowMs int64) error {
 	if err := r.available(); err != nil {
 		return err
 	}
 
 	const query = `
 		UPDATE deliveries
-		SET status = $2, last_error = $3, update_at_ms = $4
+		SET status = $2, last_error = $3, update_at_ms = $4,
+		    result_status = $5, result = $6
 		WHERE id = $1`
 
-	result, err := r.conn.ExecContext(ctx, query, id, status, lastError, nowMs)
+	affected, err := r.execUpdate(ctx, query, id, status, lastError, nowMs, resultStatus, result)
 	if err != nil {
-		return fmt.Errorf("update delivery %s: %w", id, err)
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("update delivery rows affected: %w", err)
+		return err
 	}
 	if affected == 0 {
 		return ErrDeliveryNotFound
 	}
 	return nil
+}
+
+// execUpdate runs one delivery update and returns how many rows it changed.
+func (r *DeliveryRepository) execUpdate(ctx context.Context, query string, args ...any) (int64, error) {
+	result, err := r.conn.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("update delivery: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("update delivery rows affected: %w", err)
+	}
+	return affected, nil
 }
 
 // GetByID returns one stored delivery or ErrDeliveryNotFound.
@@ -239,7 +254,8 @@ func (r *DeliveryRepository) GetByID(ctx context.Context, id string) (*models.De
 
 	const query = `
 		SELECT id, event_id, action_rule_id, channel_id, status, attempts,
-		       last_error, create_at_ms, update_at_ms, next_attempt_at_ms
+		       last_error, create_at_ms, update_at_ms, next_attempt_at_ms,
+		       result_status, result
 		FROM deliveries
 		WHERE id = $1`
 
@@ -247,7 +263,8 @@ func (r *DeliveryRepository) GetByID(ctx context.Context, id string) (*models.De
 	err := r.conn.QueryRowContext(ctx, query, id).Scan(
 		&delivery.ID, &delivery.EventID, &delivery.ActionRuleID, &delivery.ChannelID,
 		&delivery.Status, &delivery.Attempts, &delivery.LastError,
-		&delivery.CreateAtMs, &delivery.UpdateAtMs, &delivery.NextAttemptAtMs)
+		&delivery.CreateAtMs, &delivery.UpdateAtMs, &delivery.NextAttemptAtMs,
+		&delivery.ResultStatus, &delivery.Result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrDeliveryNotFound
 	}
@@ -281,6 +298,14 @@ func (r *DeliveryRepository) List(ctx context.Context, filter models.DeliveryFil
 		args = append(args, filter.Status)
 		conditions = append(conditions, "status = "+placeholder(len(args)))
 	}
+	if filter.ActionRuleID != "" {
+		args = append(args, filter.ActionRuleID)
+		conditions = append(conditions, "action_rule_id = "+placeholder(len(args)))
+	}
+	if filter.ResultStatus != "" {
+		args = append(args, filter.ResultStatus)
+		conditions = append(conditions, "result_status = "+placeholder(len(args)))
+	}
 
 	where := ""
 	if len(conditions) > 0 {
@@ -296,7 +321,8 @@ func (r *DeliveryRepository) List(ctx context.Context, filter models.DeliveryFil
 	// pagination could repeat or skip rows between pages.
 	query := `
 		SELECT id, event_id, action_rule_id, channel_id, status, attempts,
-		       last_error, create_at_ms, update_at_ms, next_attempt_at_ms
+		       last_error, create_at_ms, update_at_ms, next_attempt_at_ms,
+		       result_status, result
 		FROM deliveries` + where + `
 		ORDER BY create_at_ms DESC, id ASC
 		LIMIT ` + placeholder(len(args)+1) + ` OFFSET ` + placeholder(len(args)+2)
@@ -315,7 +341,7 @@ func (r *DeliveryRepository) List(ctx context.Context, filter models.DeliveryFil
 		if err := rows.Scan(&delivery.ID, &delivery.EventID, &delivery.ActionRuleID,
 			&delivery.ChannelID, &delivery.Status, &delivery.Attempts,
 			&delivery.LastError, &delivery.CreateAtMs, &delivery.UpdateAtMs,
-			&delivery.NextAttemptAtMs); err != nil {
+			&delivery.NextAttemptAtMs, &delivery.ResultStatus, &delivery.Result); err != nil {
 			return nil, 0, fmt.Errorf("scan delivery: %w", err)
 		}
 		deliveries = append(deliveries, delivery)

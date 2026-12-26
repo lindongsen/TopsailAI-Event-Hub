@@ -16,9 +16,9 @@ var ErrDeliveryNotFound = errors.New("delivery not found")
 // DeliveryStore is the persistence seam the delivery service depends on.
 type DeliveryStore interface {
 	ClaimPending(ctx context.Context, limit, maxAttempts int, nowMs int64) ([]models.Delivery, error)
-	MarkDelivered(ctx context.Context, id string, nowMs int64) error
-	MarkRetry(ctx context.Context, id, lastError string, nowMs, nextAttemptAtMs int64) error
-	MarkDead(ctx context.Context, id, lastError string, nowMs int64) error
+	MarkDelivered(ctx context.Context, id, result string, nowMs int64) error
+	MarkRetry(ctx context.Context, id, lastError, result string, nowMs, nextAttemptAtMs int64) error
+	MarkDead(ctx context.Context, id, lastError, result string, nowMs int64) error
 	GetByID(ctx context.Context, id string) (*models.Delivery, error)
 	List(ctx context.Context, filter models.DeliveryFilter) ([]models.Delivery, int64, error)
 }
@@ -101,13 +101,13 @@ func (s *DeliveryService) RunOnce(ctx context.Context) (int, error) {
 func (s *DeliveryService) attempt(ctx context.Context, delivery *models.Delivery) {
 	event, err := s.events.GetByID(ctx, delivery.EventID)
 	if err != nil {
-		s.fail(ctx, delivery, fmt.Sprintf("load event: %v", err), false)
+		s.fail(ctx, delivery, fmt.Sprintf("load event: %v", err), "", false)
 		return
 	}
 
 	channel, err := s.channels.GetByID(ctx, delivery.ChannelID)
 	if err != nil {
-		s.fail(ctx, delivery, fmt.Sprintf("load channel: %v", err), false)
+		s.fail(ctx, delivery, fmt.Sprintf("load channel: %v", err), "", false)
 		return
 	}
 
@@ -135,7 +135,7 @@ func (s *DeliveryService) attempt(ctx context.Context, delivery *models.Delivery
 	recordDeliveryAttempt(s.recorder)
 
 	if outcome.Delivered {
-		if err := s.store.MarkDelivered(ctx, delivery.ID, s.now()); err != nil {
+		if err := s.store.MarkDelivered(ctx, delivery.ID, outcome.Result, s.now()); err != nil {
 			utils.Error("recording delivered status failed", map[string]any{
 				"delivery_id": delivery.ID,
 				"error":       err.Error(),
@@ -154,7 +154,7 @@ func (s *DeliveryService) attempt(ctx context.Context, delivery *models.Delivery
 		return
 	}
 
-	s.fail(ctx, delivery, outcome.Reason, outcome.Retryable)
+	s.fail(ctx, delivery, outcome.Reason, outcome.Result, outcome.Retryable)
 }
 
 // fail records a failed attempt, marking the delivery dead when no attempt can
@@ -163,12 +163,12 @@ func (s *DeliveryService) attempt(ctx context.Context, delivery *models.Delivery
 // A permanent failure is marked dead immediately instead of burning the remaining
 // budget: retrying a payload the destination rejected only delays the moment an
 // operator learns that the action was never delivered.
-func (s *DeliveryService) fail(ctx context.Context, delivery *models.Delivery, reason string, retryable bool) {
+func (s *DeliveryService) fail(ctx context.Context, delivery *models.Delivery, reason, result string, retryable bool) {
 	exhausted := delivery.Attempts >= s.maxAttempts
 	dead := !retryable || exhausted
 
 	if dead {
-		if err := s.store.MarkDead(ctx, delivery.ID, reason, s.now()); err != nil {
+		if err := s.store.MarkDead(ctx, delivery.ID, reason, result, s.now()); err != nil {
 			utils.Error("recording dead delivery failed", map[string]any{
 				"delivery_id": delivery.ID,
 				"error":       err.Error(),
@@ -190,7 +190,7 @@ func (s *DeliveryService) fail(ctx context.Context, delivery *models.Delivery, r
 	}
 
 	nowMs := s.now()
-	if err := s.store.MarkRetry(ctx, delivery.ID, reason, nowMs, nowMs+s.Backoff(delivery.Attempts).Milliseconds()); err != nil {
+	if err := s.store.MarkRetry(ctx, delivery.ID, reason, result, nowMs, nowMs+s.Backoff(delivery.Attempts).Milliseconds()); err != nil {
 		utils.Error("recording retryable delivery failure failed", map[string]any{
 			"delivery_id": delivery.ID,
 			"error":       err.Error(),

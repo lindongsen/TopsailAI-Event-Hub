@@ -24,6 +24,7 @@ type fakeDeliveryStore struct {
 	retried     []string
 	dead        []string
 	lastError   string
+	result      string
 	retryNextAt int64
 	markErr     error
 	getDelivery *models.Delivery
@@ -45,32 +46,35 @@ func (f *fakeDeliveryStore) ClaimPending(_ context.Context, limit, maxAttempts i
 }
 
 // MarkDelivered records a successful delivery.
-func (f *fakeDeliveryStore) MarkDelivered(_ context.Context, id string, _ int64) error {
+func (f *fakeDeliveryStore) MarkDelivered(_ context.Context, id, result string, _ int64) error {
 	if f.markErr != nil {
 		return f.markErr
 	}
 	f.delivered = append(f.delivered, id)
+	f.result = result
 	return nil
 }
 
 // MarkRetry records a retryable failure and the moment it becomes claimable again.
-func (f *fakeDeliveryStore) MarkRetry(_ context.Context, id, lastError string, _ int64, nextAttemptAtMs int64) error {
+func (f *fakeDeliveryStore) MarkRetry(_ context.Context, id, lastError, result string, _ int64, nextAttemptAtMs int64) error {
 	if f.markErr != nil {
 		return f.markErr
 	}
 	f.retried = append(f.retried, id)
 	f.lastError = lastError
+	f.result = result
 	f.retryNextAt = nextAttemptAtMs
 	return nil
 }
 
 // MarkDead records an abandoned delivery.
-func (f *fakeDeliveryStore) MarkDead(_ context.Context, id, lastError string, _ int64) error {
+func (f *fakeDeliveryStore) MarkDead(_ context.Context, id, lastError, result string, _ int64) error {
 	if f.markErr != nil {
 		return f.markErr
 	}
 	f.dead = append(f.dead, id)
 	f.lastError = lastError
+	f.result = result
 	return nil
 }
 
@@ -395,4 +399,34 @@ func TestListReturnsStoreResult(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, items, 1)
 	assert.Equal(t, int64(1), total)
+}
+
+// TestRunOncePassesTheResultOnSuccess proves the result an adaptor reported is
+// handed to the store, because the outcome is only recorded if the service
+// forwards it.
+func TestRunOncePassesTheResultOnSuccess(t *testing.T) {
+	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{Delivered: true, Result: "ticket-4711"}}
+
+	_, err := deliveryService(store, sender, 5).RunOnce(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dlv_1"}, store.delivered)
+	assert.Equal(t, "ticket-4711", store.result)
+}
+
+// TestRunOncePassesTheResultOnFailure proves the result is handed to the store on
+// a failed attempt too, because what the action produced before failing is the
+// evidence an operator needs.
+func TestRunOncePassesTheResultOnFailure(t *testing.T) {
+	store := &fakeDeliveryStore{claimed: []models.Delivery{pendingDelivery("dlv_1", 1)}}
+	sender := &fakeSender{outcome: models.DeliveryOutcome{
+		Retryable: false, Reason: "exit status 4", Result: "partial work",
+	}}
+
+	_, err := deliveryService(store, sender, 5).RunOnce(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dlv_1"}, store.dead)
+	assert.Equal(t, "partial work", store.result)
 }

@@ -27,7 +27,7 @@ h2 { margin-bottom: 0; font-size: 1.35rem; }
 .live-dot.ok { background: var(--accent); box-shadow: 0 0 0 4px #54d6b322; }
 .live-dot.error-state { background: var(--danger); box-shadow: 0 0 0 4px #ff7d7d22; }
 main { padding: 24px 0 60px; }
-.query-panel { display: grid; grid-template-columns: repeat(6, minmax(130px, 1fr)) auto; gap: 12px; align-items: end; padding: 18px; border: 1px solid var(--line); background: #101b1fd9; backdrop-filter: blur(12px); }
+.query-panel { display: grid; grid-template-columns: repeat(7, minmax(130px, 1fr)) auto; gap: 12px; align-items: end; padding: 18px; border: 1px solid var(--line); background: #101b1fd9; backdrop-filter: blur(12px); }
 label { display: grid; gap: 7px; color: var(--muted); font-size: .76rem; font-weight: 700; }
 input, select, button { min-height: 42px; border: 1px solid var(--line); border-radius: 3px; font: inherit; }
 input, select { width: 100%; padding: 0 11px; background: #081114; color: var(--text); }
@@ -53,6 +53,8 @@ button:hover { filter: brightness(1.08); }
 .badge.enabled, .badge.delivered { border-color: #54d6b366; color: var(--accent); }
 .badge.pending { border-color: #f0b45a66; color: var(--accent-2); }
 .badge.dead { border-color: #ff7d7d66; color: var(--danger); }
+.badge.result-success { border-color: #54d6b366; color: var(--accent); }
+.badge.result-failure { border-color: #ff7d7d66; color: var(--danger); }
 .tag { margin: 2px; color: #bdece0; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: .82rem; }
@@ -63,6 +65,7 @@ td code { color: var(--muted); font-size: .72rem; }
 .detail-body h3 { margin: 16px 0 8px; font-size: .9rem; }
 .detail-body pre { margin: 0; padding: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font: .75rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .detail-body th { width: 160px; }
+.result-cell { max-width: 320px; color: var(--muted); font: .72rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .error { margin: 12px 0; padding: 10px 12px; border-left: 3px solid var(--danger); background: #3d171a; color: #ffd5d5; font-size: .82rem; }
 .notice { margin: 0 0 14px; padding: 12px 14px; border-left: 3px solid var(--accent-2); background: #2e2717; color: #ffe3b8; font-size: .88rem; }
 .empty { padding: 28px 10px; color: var(--muted); text-align: center; }

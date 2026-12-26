@@ -125,6 +125,25 @@ func TestDeliveryStatusValuesAreDistinct(t *testing.T) {
 	}
 }
 
+// TestDeliveryResultStatusValuesAreDistinct proves the two outcome values are
+// distinct and do not collide with the delivery status values, so a filter on one
+// cannot accidentally match the other.
+func TestDeliveryResultStatusValuesAreDistinct(t *testing.T) {
+	values := []string{
+		models.DeliveryResultSuccess,
+		models.DeliveryResultFailure,
+	}
+
+	seen := make(map[string]bool, len(values))
+	for _, value := range values {
+		assert.False(t, seen[value], "duplicate result status value %q", value)
+		seen[value] = true
+		assert.NotEqual(t, models.DeliveryStatusPending, value)
+		assert.NotEqual(t, models.DeliveryStatusDelivered, value)
+		assert.NotEqual(t, models.DeliveryStatusDead, value)
+	}
+}
+
 // TestNewDeliveryIDIsPrefixedAndUnique proves delivery identifiers are
 // recognisable in a log line and do not collide.
 func TestNewDeliveryIDIsPrefixedAndUnique(t *testing.T) {

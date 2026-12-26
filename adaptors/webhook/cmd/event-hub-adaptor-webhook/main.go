@@ -174,27 +174,57 @@ func execute(request *protocol.Request) *protocol.Response {
 		// so the attempt says nothing about the payload.
 		return protocol.Fail(request.RequestID, fmt.Sprintf("send request: %v", err), true)
 	}
-	defer func() {
-		// The body is drained and closed so the connection can be reused.
-		// Leaving it open would leak a connection per attempt.
-		_, _ = io.Copy(io.Discard, io.LimitReader(httpResponse.Body, limit))
-		_ = httpResponse.Body.Close()
-	}()
+	// The reply is read before the body is closed, because it is the result of
+	// the action: a destination that answers with a ticket number or a job
+	// identifier is telling the operator what happened, and discarding it would
+	// leave the delivery with no evidence beyond the status code.
+	reply, readErr := readReply(httpResponse.Body, limit)
+	_ = httpResponse.Body.Close()
+	if readErr != nil {
+		// A reply that could not be read is still a completed request: the
+		// status code already says whether the destination accepted the
+		// payload, so the failure is reported as a missing result rather than
+		// as a failed delivery.
+		reply = ""
+	}
 
 	if httpResponse.StatusCode >= 200 && httpResponse.StatusCode < 300 {
-		return protocol.Ok(request.RequestID)
+		response := protocol.Ok(request.RequestID)
+		response.Result = reply
+		return response
 	}
 
 	reason := fmt.Sprintf("destination returned status %d", httpResponse.StatusCode)
+	var response *protocol.Response
 	switch {
 	case httpResponse.StatusCode == http.StatusRequestTimeout ||
 		httpResponse.StatusCode == http.StatusTooManyRequests:
-		return protocol.Fail(request.RequestID, reason, true)
+		response = protocol.Fail(request.RequestID, reason, true)
 	case httpResponse.StatusCode >= 400 && httpResponse.StatusCode < 500:
-		return protocol.Fail(request.RequestID, reason, false)
+		response = protocol.Fail(request.RequestID, reason, false)
 	default:
-		return protocol.Fail(request.RequestID, reason, true)
+		response = protocol.Fail(request.RequestID, reason, true)
 	}
+	response.Result = reply
+	return response
+}
+
+// readReply reads at most limit bytes of the destination's reply.
+//
+// The bound is the channel's configured limit, capped by the protocol's result
+// bound, because a reply larger than the result bound would be truncated by the
+// service anyway and reading it would only grow the adaptor's memory. The reply
+// is trimmed of surrounding whitespace so a trailing newline does not become the
+// whole result.
+func readReply(body io.Reader, limit int64) (string, error) {
+	if limit <= 0 || limit > protocol.MaxResultBytes {
+		limit = protocol.MaxResultBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, limit))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
 
 // destinationURL reads and checks the destination from the channel config.

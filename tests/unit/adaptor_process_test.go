@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -396,4 +397,76 @@ func readFileOrEmpty(path string) string {
 		return ""
 	}
 	return string(data)
+}
+
+// TestProcessCarriesTheResultOnSuccess proves the result an adaptor reports
+// reaches the outcome, because the delivery record is the only place it can be
+// read from afterwards.
+func TestProcessCarriesTheResultOnSuccess(t *testing.T) {
+	binary := fakeAdaptorScript(t, `read -r line
+printf '{"protocol":"event_hub.action.v1","request_id":"dlv_test","ok":true,"result":"ticket-4711"}\n'`)
+	process := adaptors.NewProcess(binary, 5*time.Second)
+
+	outcome := process.Run(context.Background(), testRequest())
+
+	assert.True(t, outcome.Delivered)
+	assert.Equal(t, "ticket-4711", outcome.Result)
+}
+
+// TestProcessCarriesTheResultOnFailure proves a failed attempt still reports what
+// the adaptor produced, because that is the evidence of how far it got.
+func TestProcessCarriesTheResultOnFailure(t *testing.T) {
+	binary := fakeAdaptorScript(t, `read -r line
+printf '{"protocol":"event_hub.action.v1","request_id":"dlv_test","ok":false,"retryable":false,"reason":"exit status 4","result":"partial work"}\n'`)
+	process := adaptors.NewProcess(binary, 5*time.Second)
+
+	outcome := process.Run(context.Background(), testRequest())
+
+	assert.False(t, outcome.Delivered)
+	assert.Equal(t, "partial work", outcome.Result)
+}
+
+// TestProcessBoundsTheResult proves an oversized result is cut to the bound
+// rather than stored whole, because an unbounded value would grow the row and
+// every response that lists a delivery.
+func TestProcessBoundsTheResult(t *testing.T) {
+	oversized := strings.Repeat("x", adaptors.MaxResultBytes+100)
+	binary := fakeAdaptorScript(t, `read -r line
+printf '{"protocol":"event_hub.action.v1","request_id":"dlv_test","ok":true,"result":"`+oversized+`"}\n'`)
+	process := adaptors.NewProcess(binary, 5*time.Second)
+
+	outcome := process.Run(context.Background(), testRequest())
+
+	assert.True(t, outcome.Delivered)
+	assert.Len(t, outcome.Result, adaptors.MaxResultBytes)
+}
+
+// TestProcessReplacesInvalidUTF8InTheResult proves invalid bytes are replaced
+// rather than stored, because the column is text and PostgreSQL refuses invalid
+// UTF-8, which would turn a recorded outcome into a failed write.
+func TestProcessReplacesInvalidUTF8InTheResult(t *testing.T) {
+	binary := fakeAdaptorScript(t, `read -r line
+printf '{"protocol":"event_hub.action.v1","request_id":"dlv_test","ok":true,"result":"bad \377 byte"}\n'`)
+	process := adaptors.NewProcess(binary, 5*time.Second)
+
+	outcome := process.Run(context.Background(), testRequest())
+
+	assert.True(t, outcome.Delivered)
+	assert.True(t, utf8.ValidString(outcome.Result), "the result must be valid UTF-8")
+	assert.Contains(t, outcome.Result, "bad")
+}
+
+// TestDecodeResponseTruncatesTheResultRuneSafely proves the bound never splits a
+// multi-byte character, because a split character leaves invalid UTF-8 that the
+// database refuses to store.
+func TestDecodeResponseTruncatesTheResultRuneSafely(t *testing.T) {
+	// Three-byte characters make the bound land inside a character when the cut
+	// is not rune-aware.
+	value := strings.Repeat("\u4e2d", adaptors.MaxResultBytes)
+	line := []byte(`{"protocol":"event_hub.action.v1","request_id":"dlv_test","ok":true,"result":"` + value + `"}`)
+
+	response, err := adaptors.DecodeResponse(line, "dlv_test")
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(response.Result), adaptors.MaxResultBytes)
+	assert.True(t, utf8.ValidString(response.Result), "the truncated result must be valid UTF-8")
 }

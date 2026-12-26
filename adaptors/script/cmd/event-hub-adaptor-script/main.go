@@ -249,10 +249,10 @@ func requireExecutableScript(path string) error {
 // runtime's default, because the default kills only the direct child. The group
 // identifier is captured from the started process, so the kill addresses exactly
 // the group this attempt created and never a reused one.
-//
-// stdout and stderr are collected into one bounded buffer. A failure reason
-// carries the tail of that buffer, because a diagnostic ends with the failure,
-// and a head-only reason would show the startup chatter instead.
+// stdout and stderr are collected separately. stdout is the result the script
+// produced and is reported as the protocol result; stderr is diagnostics and its
+// tail is attached to a failure reason, because a diagnostic ends with the
+// failure and a head-only reason would show the startup chatter instead.
 func runScript(ctx context.Context, request *protocol.Request, timeout time.Duration, path string, args []string) *protocol.Response {
 	cmd := exec.CommandContext(ctx, path, args...)
 	setChildProcessGroup(cmd)
@@ -267,49 +267,67 @@ func runScript(ctx context.Context, request *protocol.Request, timeout time.Dura
 		cmd.Stdin = bytes.NewReader(request.Payload)
 	}
 
-	output := &lockedTail{limit: maxOutputBytes}
-	cmd.Stdout = output
-	cmd.Stderr = output
+	stdout := &headBuffer{limit: protocol.MaxResultBytes}
+	stderr := &lockedTail{limit: maxOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	cmd.Env = append(os.Environ(), scriptEnv(request)...)
 
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
 		// The deadline is reported as retryable because the script may have
 		// been slow rather than broken, and a slow downstream call is a
-		// temporary condition.
-		return protocol.Fail(request.RequestID,
+		// temporary condition. Whatever the script printed before the deadline
+		// is still reported, because it is the only evidence of how far it got.
+		response := protocol.Fail(request.RequestID,
 			fmt.Sprintf("script %q did not finish within %s", filepath.Base(path), timeout), true)
+		response.Result = strings.TrimSpace(stdout.String())
+		return response
 	}
-	return classifyExit(request.RequestID, path, err, output)
+	return classifyExit(request.RequestID, path, err, stdout, stderr)
 }
 
 // classifyExit turns a script's exit status into an outcome.
 //
-// A zero exit is the only success. A non-zero exit is permanent: the script ran
-// and decided the action failed, and re-running the same script would decide the
-// same way. The status and the output tail are attached so an operator can see
-// what the script said without re-running it.
-func classifyExit(requestID, path string, err error, output *lockedTail) *protocol.Response {
+// A zero exit is the only success, and the script's stdout is the result of the
+// action. A non-zero exit is permanent: the script ran and decided the action
+// failed, and re-running the same script would decide the same way. The status
+// and the stderr tail are attached to the reason so an operator can see what the
+// script said without re-running it, and stdout is still reported as the result
+// because it is what the script printed before it gave up.
+func classifyExit(requestID, path string, err error, stdout *headBuffer, stderr *lockedTail) *protocol.Response {
+	result := strings.TrimSpace(stdout.String())
 	if err == nil {
-		return protocol.Ok(requestID)
+		response := protocol.Ok(requestID)
+		response.Result = result
+		return response
 	}
 
 	status := "unknown"
 	if exitErr, ok := err.(*exec.ExitError); ok {
 		status = fmt.Sprintf("%d", exitErr.ExitCode())
 	}
-	return protocol.Fail(requestID,
-		fmt.Sprintf("script %q exited with status %s: %s", filepath.Base(path), status, describeOutput(output)),
+	response := protocol.Fail(requestID,
+		fmt.Sprintf("script %q exited with status %s: %s", filepath.Base(path), status, describeOutput(stderr.String(), result)),
 		false)
+	response.Result = result
+	return response
 }
 
 // describeOutput renders the retained output for a failure reason.
-func describeOutput(output *lockedTail) string {
-	trimmed := strings.TrimSpace(output.String())
-	if trimmed == "" {
-		return "no output"
+//
+// The diagnostic is preferred because it is what the script wrote about the
+// failure. A script that explains itself only on stdout still gets its output
+// into the reason, so a failure is never reported as "no output" while the
+// script did print something.
+func describeOutput(diagnostic, result string) string {
+	if trimmed := strings.TrimSpace(diagnostic); trimmed != "" {
+		return trimmed
 	}
-	return trimmed
+	if result != "" {
+		return result
+	}
+	return "no output"
 }
 
 // scriptEnv builds the correlation variables exported to the script.
@@ -440,8 +458,8 @@ func requestTimeout(channel protocol.ChannelRef) (time.Duration, error) {
 // lockedTail collects at most limit bytes and keeps the tail.
 //
 // The tail is kept because a diagnostic ends with the failure. The lock is
-// required because os/exec copies stdout and stderr from two goroutines into the
-// same writer.
+// required because os/exec copies a stream from its own goroutine, and a writer
+// shared by two streams would otherwise race.
 type lockedTail struct {
 	mu    sync.Mutex
 	limit int
@@ -462,6 +480,40 @@ func (b *lockedTail) Write(p []byte) (int, error) {
 
 // String returns the retained bytes.
 func (b *lockedTail) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
+
+// headBuffer collects at most limit bytes and keeps the head.
+//
+// The head is kept because a result is read from its beginning: a script that
+// prints a JSON document or a ticket number puts it first, and keeping the tail
+// would drop exactly the part an operator needs. Bytes past the limit are
+// discarded rather than buffered, so a chatty script cannot grow the adaptor's
+// memory without limit.
+type headBuffer struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+// Write appends to the buffer while there is room and discards the rest.
+func (b *headBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if room := b.limit - len(b.buf); room > 0 {
+		if len(p) > room {
+			b.buf = append(b.buf, p[:room]...)
+		} else {
+			b.buf = append(b.buf, p...)
+		}
+	}
+	return len(p), nil
+}
+
+// String returns the retained bytes.
+func (b *headBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return string(b.buf)

@@ -32,10 +32,19 @@ def main() -> None:
         "--channel-id", default=None, help="Only deliveries to this channel."
     )
     parser.add_argument(
+        "--action-rule-id", default=None, help="Only deliveries of this action rule."
+    )
+    parser.add_argument(
         "--status",
         default=None,
         choices=["pending", "delivered", "dead"],
         help="Only deliveries in this status.",
+    )
+    parser.add_argument(
+        "--result-status",
+        default=None,
+        choices=["success", "failure"],
+        help="Only deliveries whose most recent attempt has this outcome.",
     )
     parser.add_argument("--offset", type=int, default=None, help="Page offset, default 0.")
     parser.add_argument(
@@ -49,7 +58,9 @@ def main() -> None:
     query = {
         "event_id": args.event_id,
         "channel_id": args.channel_id,
+        "action_rule_id": args.action_rule_id,
         "status": args.status,
+        "result_status": args.result_status,
         "offset": args.offset,
         "limit": args.limit,
     }

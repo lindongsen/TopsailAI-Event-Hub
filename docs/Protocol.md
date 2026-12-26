@@ -42,6 +42,7 @@ The child runs in its own process group because an adaptor may spawn its own chi
 - **MaxResponseBytes: 64 KiB.** Bounds one response line. A legitimate response is a few hundred bytes. The bound is what keeps a chatty or hostile adaptor from growing the service's memory without limit.
 - **MaxReasonBytes: 512 bytes.** Bounds the reason an adaptor reports. The reason is stored in `deliveries.last_error` and returned by the API, so an unbounded or credential-bearing reason would leak into every response that lists a delivery. Event Hub truncates rather than rejects, because the failure it describes is still worth recording.
 - **MaxStderrBytes: 4096 bytes.** Bounds how much of an adaptor's diagnostics is retained.
+- **MaxResultBytes: 4096 bytes.** Bounds the result an adaptor reports. The result is stored in `deliveries.result` and returned by the API, so it is bounded for the same reason as the reason: an unbounded value would grow the stored row and every response that lists a delivery. It is larger than the reason because a result is the evidence of what the action did, not a summary of why it failed. Event Hub truncates rune-safely rather than rejects, and replaces invalid UTF-8 before bounding, because the stored column is text and PostgreSQL refuses invalid bytes.
 
 ## Protocol Version
 
@@ -112,7 +113,8 @@ The response is the single JSON object an adaptor writes to stdout.
   "request_id": "dlv_abc123",
   "ok": true,
   "retryable": false,
-  "reason": ""
+  "reason": "",
+  "result": ""
 }
 ```
 
@@ -123,6 +125,7 @@ The response is the single JSON object an adaptor writes to stdout.
 | `ok` | boolean | Yes | Reports whether the action happened. |
 | `retryable` | boolean | Yes | Reports whether another attempt could succeed. Only meaningful when `ok` is false. |
 | `reason` | string | No | Describes the failure. Must carry no credential. Bounded to 512 bytes. |
+| `result` | string | No | What the action produced, for example a script's standard output or a destination's reply. Must carry no credential, because it is stored in `deliveries.result` and returned by the API. Bounded to 4096 bytes, truncated rune-safely. |
 
 ## Outcome Classification
 
@@ -216,14 +219,14 @@ The same identifiers are exported as environment variables, so a shell script ca
 
 ### Outcome
 
-| Condition | Response | Resulting delivery status |
-|---|---|---|
-| Exit status 0 | ok | `delivered` |
-| Non-zero exit status | permanent failure, reason names the status and carries a 512-byte tail of the script's output | `dead` |
-| Exceeded the time budget | retryable failure, whole process group killed | `pending`, retried per policy |
-| Script missing or not executable | permanent failure | `dead` |
+| Condition | Response | Resulting delivery status | `result_status` |
+|---|---|---|---|
+| Exit status 0 | ok, `result` holds the script's stdout | `delivered` | `success` |
+| Non-zero exit status | permanent failure, reason names the status and carries a 512-byte tail of the script's stderr, `result` holds the script's stdout | `dead` | `failure` |
+| Exceeded the time budget | retryable failure, whole process group killed, `result` holds whatever stdout was captured | `pending`, retried per policy | `failure` |
+| Script missing or not executable | permanent failure | `dead` | `failure` |
 
-The script's stderr is diagnostics and is never parsed as protocol; its tail is attached to the failure reason only.
+The script's stdout is the result and is kept in both outcomes, bounded to 4096 bytes. Its stderr is diagnostics and is never parsed as protocol; its tail is attached to the failure reason only, and when stderr is empty the reason falls back to the stdout tail so a script that explains itself on stdout is still diagnosable.
 
 ## How to Write a New Adaptor
 

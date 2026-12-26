@@ -142,11 +142,12 @@ func (p *Process) Run(ctx context.Context, request *Request) models.DeliveryOutc
 	}
 
 	if response.Ok {
-		return models.DeliveryOutcome{Delivered: true}
+		return models.DeliveryOutcome{Delivered: true, Result: response.Result}
 	}
 	return models.DeliveryOutcome{
 		Retryable: response.Retryable,
 		Reason:    failureReason(response.Reason, stderr),
+		Result:    response.Result,
 	}
 }
 

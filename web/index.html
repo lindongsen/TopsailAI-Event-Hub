@@ -49,6 +49,13 @@
           <option value="dead">Dead</option>
         </select>
       </label>
+      <label>Result
+        <select id="result_status" name="result_status">
+          <option value="">All</option>
+          <option value="success">Success</option>
+          <option value="failure">Failure</option>
+        </select>
+      </label>
       <button type="submit">Apply query</button>
     </form>
 
@@ -83,7 +90,7 @@
       <article class="panel wide">
         <div class="panel-heading"><div><p class="eyebrow">POLICY TRIGGER STATUS</p><h2>Deliveries</h2></div><span id="deliveries-count" class="count"></span></div>
         <div id="deliveries-error" class="error" hidden></div>
-        <div class="table-wrap"><table><thead><tr><th>Updated</th><th>Status</th><th>Policy</th><th>Event</th><th>Attempts</th><th>Last error</th></tr></thead><tbody id="deliveries-list"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Updated</th><th>Status</th><th>Result</th><th>Policy</th><th>Event</th><th>Attempts</th><th>Last error</th><th>Result content</th></tr></thead><tbody id="deliveries-list"></tbody></table></div>
       </article>
     </section>
   </main>

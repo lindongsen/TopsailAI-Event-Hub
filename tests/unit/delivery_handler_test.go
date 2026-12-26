@@ -54,6 +54,8 @@ type deliveryEnvelope struct {
 		Status       string `json:"status"`
 		Attempts     int    `json:"attempts"`
 		LastError    string `json:"last_error"`
+		ResultStatus string `json:"result_status"`
+		Result       string `json:"result"`
 	} `json:"data"`
 }
 
@@ -66,6 +68,8 @@ type deliveryItem struct {
 	Status       string `json:"status"`
 	Attempts     int    `json:"attempts"`
 	LastError    string `json:"last_error"`
+	ResultStatus string `json:"result_status"`
+	Result       string `json:"result"`
 }
 
 // deliveryListEnvelope is the documented response envelope for a delivery list.
@@ -158,6 +162,73 @@ func TestListDeliveriesHandlerPassesFilters(t *testing.T) {
 	assert.Equal(t, models.DeliveryStatusDead, store.lastFilter.Status)
 }
 
+// TestListDeliveriesHandlerPassesResultFilters proves the outcome filter and the
+// policy filter reach the store, because an operator looking for failures needs
+// both to narrow the page.
+func TestListDeliveriesHandlerPassesResultFilters(t *testing.T) {
+	store := &recordingDeliveryStore{}
+	router := newDeliveryRouter(store)
+
+	recorder := doRequest(router, http.MethodGet,
+		"/v1/deliveries?action_rule_id=arule_1&result_status=failure", "", "user-a")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.Equal(t, "arule_1", store.lastFilter.ActionRuleID)
+	assert.Equal(t, models.DeliveryResultFailure, store.lastFilter.ResultStatus)
+}
+
+// TestListDeliveriesHandlerRejectsUnknownResultStatus proves an unknown outcome
+// is refused rather than silently matching nothing, because an empty page reads
+// as "no failures" to an operator who asked for them.
+func TestListDeliveriesHandlerRejectsUnknownResultStatus(t *testing.T) {
+	router := newDeliveryRouter(&fakeDeliveryStore{})
+
+	recorder := doRequest(router, http.MethodGet, "/v1/deliveries?result_status=maybe", "", "user-a")
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+
+	var envelope deliveryEnvelope
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
+	assert.Equal(t, utils.CodeInvalidRequest, envelope.Code)
+}
+
+// TestListDeliveriesHandlerExposesTheOutcome proves the outcome and the result
+// content are returned, because the field is only useful if a caller can read it.
+func TestListDeliveriesHandlerExposesTheOutcome(t *testing.T) {
+	delivery := pendingDelivery("dlv_1", 1)
+	delivery.ResultStatus = models.DeliveryResultSuccess
+	delivery.Result = "ticket-4711"
+	store := &fakeDeliveryStore{listItems: []models.Delivery{delivery}, listTotal: 1}
+	router := newDeliveryRouter(store)
+
+	recorder := doRequest(router, http.MethodGet, "/v1/deliveries", "", "user-a")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var envelope deliveryListEnvelope
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
+	require.Len(t, envelope.Data.List, 1)
+	assert.Equal(t, models.DeliveryResultSuccess, envelope.Data.List[0].ResultStatus)
+	assert.Equal(t, "ticket-4711", envelope.Data.List[0].Result)
+}
+
+// TestGetDeliveryHandlerExposesTheOutcome proves one delivery reports its outcome
+// and result content.
+func TestGetDeliveryHandlerExposesTheOutcome(t *testing.T) {
+	delivery := pendingDelivery("dlv_1", 1)
+	delivery.Status = models.DeliveryStatusDead
+	delivery.ResultStatus = models.DeliveryResultFailure
+	delivery.Result = "partial work"
+	store := &fakeDeliveryStore{getDelivery: &delivery}
+	router := newDeliveryRouter(store)
+
+	recorder := doRequest(router, http.MethodGet, "/v1/deliveries/dlv_1", "", "user-a")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var envelope deliveryEnvelope
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &envelope))
+	assert.Equal(t, models.DeliveryResultFailure, envelope.Data.ResultStatus)
+	assert.Equal(t, "partial work", envelope.Data.Result)
+}
+
 // TestListDeliveriesHandlerReportsStorageFailure proves a storage failure is
 // reported as unavailable rather than as an empty page.
 func TestListDeliveriesHandlerReportsStorageFailure(t *testing.T) {
@@ -238,17 +309,17 @@ func (r *recordingDeliveryStore) ClaimPending(_ context.Context, _, _ int, _ int
 }
 
 // MarkDelivered is unused by the listing tests.
-func (r *recordingDeliveryStore) MarkDelivered(_ context.Context, _ string, _ int64) error {
+func (r *recordingDeliveryStore) MarkDelivered(_ context.Context, _, _ string, _ int64) error {
 	return nil
 }
 
 // MarkRetry is unused by the listing tests.
-func (r *recordingDeliveryStore) MarkRetry(_ context.Context, _, _ string, _ int64, _ int64) error {
+func (r *recordingDeliveryStore) MarkRetry(_ context.Context, _, _, _ string, _ int64, _ int64) error {
 	return nil
 }
 
 // MarkDead is unused by the listing tests.
-func (r *recordingDeliveryStore) MarkDead(_ context.Context, _, _ string, _ int64) error {
+func (r *recordingDeliveryStore) MarkDead(_ context.Context, _, _, _ string, _ int64) error {
 	return nil
 }
 

@@ -36,6 +36,8 @@ function queryPaths() {
   }
   const status = byId("status").value;
   if (status) deliveryQuery.set("status", status);
+  const resultStatus = byId("result_status").value;
+  if (resultStatus) deliveryQuery.set("result_status", resultStatus);
   return {
     signalRules: "/v1/signal-rules",
     labelRules: "/v1/label-rules",
@@ -286,9 +288,16 @@ function renderEvents() {
   showError("events", state.events.error);
 }
 
+// Renders the outcome of the triggered action as a badge. An empty value means
+// no attempt has run yet, so it is shown as a dash rather than as a failure.
+function resultBadge(resultStatus) {
+  if (!resultStatus) return "—";
+  return `<span class="badge result-${escapeHTML(resultStatus)}">${escapeHTML(resultStatus)}</span>`;
+}
+
 function renderDeliveries() {
-  const rows = state.deliveries.list.map((delivery) => `<tr><td>${escapeHTML(formatTime(delivery.update_at_ms))}</td><td><span class="badge ${escapeHTML(delivery.status)}">${escapeHTML(delivery.status)}</span></td><td><code>${escapeHTML(delivery.action_rule_id)}</code></td><td><code>${escapeHTML(delivery.event_id)}</code></td><td>${escapeHTML(delivery.attempts)}</td><td>${escapeHTML(delivery.last_error || "—")}</td></tr>`);
-  byId("deliveries-list").innerHTML = rows.join("") || '<tr><td colspan="6" class="empty">No matching policy triggers</td></tr>';
+  const rows = state.deliveries.list.map((delivery) => `<tr><td>${escapeHTML(formatTime(delivery.update_at_ms))}</td><td><span class="badge ${escapeHTML(delivery.status)}">${escapeHTML(delivery.status)}</span></td><td>${resultBadge(delivery.result_status)}</td><td><code>${escapeHTML(delivery.action_rule_id)}</code></td><td><code>${escapeHTML(delivery.event_id)}</code></td><td>${escapeHTML(delivery.attempts)}</td><td>${escapeHTML(delivery.last_error || "—")}</td><td class="result-cell">${escapeHTML(delivery.result || "—")}</td></tr>`);
+  byId("deliveries-list").innerHTML = rows.join("") || '<tr><td colspan="8" class="empty">No matching policy triggers</td></tr>';
   byId("deliveries-count").textContent = `${state.deliveries.list.length} of ${state.deliveries.total}`;
   byId("deliveries-total").textContent = state.deliveries.total;
   showError("deliveries", state.deliveries.error);

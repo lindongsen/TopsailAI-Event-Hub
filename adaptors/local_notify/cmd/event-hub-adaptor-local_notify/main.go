@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"eventhub/adaptorprotocol/protocol"
 )
@@ -280,7 +281,34 @@ func runNotifier(ctx context.Context, requestID string, timeout time.Duration, c
 		return protocol.Fail(requestID,
 			fmt.Sprintf("notifier %q failed: %v: %s", binary, err, tailOfOutput(output)), true)
 	}
-	return protocol.Ok(requestID)
+	// A notifier that succeeded usually prints nothing, so an empty result is
+	// the normal case rather than a missing one. What it did print is reported
+	// because it is the only evidence the notifier gave about the delivery.
+	response := protocol.Ok(requestID)
+	response.Result = resultOfOutput(output)
+	return response
+}
+
+// resultOfOutput renders a notifier's output as the delivery result.
+//
+// An empty output yields an empty result rather than the "no output" marker the
+// failure reason uses: a successful notifier that printed nothing has no result
+// to report, and claiming otherwise would put a diagnostic phrase in a field
+// that answers what the action produced.
+//
+// The value is bounded and the cut is rune-safe, because the result is stored in
+// a text column and a cut inside a multi-byte character would leave invalid
+// UTF-8 that the database refuses to store.
+func resultOfOutput(output []byte) string {
+	trimmed := strings.TrimSpace(string(output))
+	if len(trimmed) <= protocol.MaxResultBytes {
+		return trimmed
+	}
+	cut := protocol.MaxResultBytes
+	for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+		cut--
+	}
+	return trimmed[:cut]
 }
 
 // missingDisplay reports whether a notifier's output says the host has no

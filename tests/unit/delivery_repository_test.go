@@ -204,7 +204,7 @@ func TestDeliveryRepositoryClaimSkipsNonPending(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, claimed)
 
-	require.NoError(t, repo.MarkDelivered(context.Background(), deliveryID, time.Now().UTC().UnixMilli()))
+	require.NoError(t, repo.MarkDelivered(context.Background(), deliveryID, "", time.Now().UTC().UnixMilli()))
 
 	again, err := repo.ClaimPending(context.Background(), 100, 5, time.Now().UTC().UnixMilli())
 	require.NoError(t, err)
@@ -233,7 +233,7 @@ func TestDeliveryRepositoryMarkDelivered(t *testing.T) {
 	_, err := repo.ClaimPending(context.Background(), 100, 5, time.Now().UTC().UnixMilli())
 	require.NoError(t, err)
 
-	require.NoError(t, repo.MarkDelivered(context.Background(), deliveryID, time.Now().UTC().UnixMilli()))
+	require.NoError(t, repo.MarkDelivered(context.Background(), deliveryID, "", time.Now().UTC().UnixMilli()))
 
 	found, err := repo.GetByID(context.Background(), deliveryID)
 	require.NoError(t, err)
@@ -255,7 +255,7 @@ func TestDeliveryRepositoryMarkRetryKeepsPending(t *testing.T) {
 	require.NoError(t, err)
 
 	nowMs := time.Now().UTC().UnixMilli()
-	require.NoError(t, repo.MarkRetry(context.Background(), deliveryID, "connection refused", nowMs, nowMs+1000))
+	require.NoError(t, repo.MarkRetry(context.Background(), deliveryID, "connection refused", "", nowMs, nowMs+1000))
 
 	found, err := repo.GetByID(context.Background(), deliveryID)
 	require.NoError(t, err)
@@ -279,7 +279,7 @@ func TestDeliveryRepositoryClaimPendingHonoursNextAttempt(t *testing.T) {
 	_, err := repo.ClaimPending(context.Background(), 100, 5, nowMs)
 	require.NoError(t, err)
 
-	require.NoError(t, repo.MarkRetry(context.Background(), deliveryID, "connection refused", nowMs, nowMs+60000))
+	require.NoError(t, repo.MarkRetry(context.Background(), deliveryID, "connection refused", "", nowMs, nowMs+60000))
 
 	early, err := repo.ClaimPending(context.Background(), 100, 5, nowMs+1000)
 	require.NoError(t, err)
@@ -311,7 +311,7 @@ func TestDeliveryRepositoryMarkDead(t *testing.T) {
 	_, err := repo.ClaimPending(context.Background(), 100, 5, time.Now().UTC().UnixMilli())
 	require.NoError(t, err)
 
-	require.NoError(t, repo.MarkDead(context.Background(), deliveryID, "budget exhausted", time.Now().UTC().UnixMilli()))
+	require.NoError(t, repo.MarkDead(context.Background(), deliveryID, "budget exhausted", "", time.Now().UTC().UnixMilli()))
 
 	found, err := repo.GetByID(context.Background(), deliveryID)
 	require.NoError(t, err)
@@ -324,7 +324,7 @@ func TestDeliveryRepositoryMarkDead(t *testing.T) {
 func TestDeliveryRepositoryMarkMissing(t *testing.T) {
 	repo, _ := newDeliveryRepository(t)
 
-	err := repo.MarkDelivered(context.Background(), "dlv_absent_identifier", time.Now().UTC().UnixMilli())
+	err := repo.MarkDelivered(context.Background(), "dlv_absent_identifier", "", time.Now().UTC().UnixMilli())
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, repositories.ErrDeliveryNotFound))
 }
@@ -365,7 +365,7 @@ func TestDeliveryRepositoryListFiltersByStatus(t *testing.T) {
 	eventID := seedEventWithDeliveries(t, conn, sampleDelivery(deliveryID, ""))
 	_, err := repo.ClaimPending(context.Background(), 100, 5, time.Now().UTC().UnixMilli())
 	require.NoError(t, err)
-	require.NoError(t, repo.MarkDead(context.Background(), deliveryID, "budget exhausted", time.Now().UTC().UnixMilli()))
+	require.NoError(t, repo.MarkDead(context.Background(), deliveryID, "budget exhausted", "", time.Now().UTC().UnixMilli()))
 
 	dead, total, err := repo.List(context.Background(), models.DeliveryFilter{
 		EventID: eventID,
@@ -384,4 +384,125 @@ func TestDeliveryRepositoryListFiltersByStatus(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), pendingTotal)
 	assert.Empty(t, pending)
+}
+
+// TestDeliveryRepositoryMarkDeliveredRecordsTheOutcome proves a successful
+// attempt stores the success outcome together with the result content, because
+// the outcome is only useful if it is durable and readable afterwards.
+func TestDeliveryRepositoryMarkDeliveredRecordsTheOutcome(t *testing.T) {
+	repo, conn := newDeliveryRepository(t)
+	deliveryID := uniqueDeliveryID(t)
+
+	seedEventWithDeliveries(t, conn, sampleDelivery(deliveryID, ""))
+	_, err := repo.ClaimPending(context.Background(), 100, 5, time.Now().UTC().UnixMilli())
+	require.NoError(t, err)
+
+	require.NoError(t, repo.MarkDelivered(context.Background(), deliveryID, "ticket-4711",
+		time.Now().UTC().UnixMilli()))
+
+	found, err := repo.GetByID(context.Background(), deliveryID)
+	require.NoError(t, err)
+	assert.Equal(t, models.DeliveryResultSuccess, found.ResultStatus)
+	assert.Equal(t, "ticket-4711", found.Result)
+}
+
+// TestDeliveryRepositoryMarkDeadRecordsTheFailureOutcome proves a dead delivery
+// stores the failure outcome and the result content, so an operator can see what
+// the action produced before it gave up.
+func TestDeliveryRepositoryMarkDeadRecordsTheFailureOutcome(t *testing.T) {
+	repo, conn := newDeliveryRepository(t)
+	deliveryID := uniqueDeliveryID(t)
+
+	seedEventWithDeliveries(t, conn, sampleDelivery(deliveryID, ""))
+	_, err := repo.ClaimPending(context.Background(), 100, 5, time.Now().UTC().UnixMilli())
+	require.NoError(t, err)
+
+	require.NoError(t, repo.MarkDead(context.Background(), deliveryID, "exit status 4", "partial work",
+		time.Now().UTC().UnixMilli()))
+
+	found, err := repo.GetByID(context.Background(), deliveryID)
+	require.NoError(t, err)
+	assert.Equal(t, models.DeliveryResultFailure, found.ResultStatus)
+	assert.Equal(t, "partial work", found.Result)
+}
+
+// TestDeliveryRepositoryMarkRetryRecordsTheFailureOutcome proves a retryable
+// failure records the failure outcome while the row stays pending, because the
+// attempt already failed even though the series is not finished.
+func TestDeliveryRepositoryMarkRetryRecordsTheFailureOutcome(t *testing.T) {
+	repo, conn := newDeliveryRepository(t)
+	deliveryID := uniqueDeliveryID(t)
+
+	seedEventWithDeliveries(t, conn, sampleDelivery(deliveryID, ""))
+	_, err := repo.ClaimPending(context.Background(), 100, 5, time.Now().UTC().UnixMilli())
+	require.NoError(t, err)
+
+	nowMs := time.Now().UTC().UnixMilli()
+	require.NoError(t, repo.MarkRetry(context.Background(), deliveryID, "status 503", "retry later",
+		nowMs, nowMs+1000))
+
+	found, err := repo.GetByID(context.Background(), deliveryID)
+	require.NoError(t, err)
+	assert.Equal(t, models.DeliveryStatusPending, found.Status)
+	assert.Equal(t, models.DeliveryResultFailure, found.ResultStatus)
+	assert.Equal(t, "retry later", found.Result)
+}
+
+// TestDeliveryRepositoryListFiltersByResultStatus proves the outcome filter
+// narrows the result, because an operator looking for failures must not have to
+// read every row.
+func TestDeliveryRepositoryListFiltersByResultStatus(t *testing.T) {
+	repo, conn := newDeliveryRepository(t)
+	deliveryID := uniqueDeliveryID(t)
+
+	eventID := seedEventWithDeliveries(t, conn, sampleDelivery(deliveryID, ""))
+	_, err := repo.ClaimPending(context.Background(), 100, 5, time.Now().UTC().UnixMilli())
+	require.NoError(t, err)
+	require.NoError(t, repo.MarkDelivered(context.Background(), deliveryID, "ok",
+		time.Now().UTC().UnixMilli()))
+
+	success, successTotal, err := repo.List(context.Background(), models.DeliveryFilter{
+		EventID:      eventID,
+		ResultStatus: models.DeliveryResultSuccess,
+		Limit:        100,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), successTotal)
+	require.Len(t, success, 1)
+
+	failure, failureTotal, err := repo.List(context.Background(), models.DeliveryFilter{
+		EventID:      eventID,
+		ResultStatus: models.DeliveryResultFailure,
+		Limit:        100,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), failureTotal)
+	assert.Empty(t, failure)
+}
+
+// TestDeliveryRepositoryListFiltersByActionRule proves the policy filter narrows
+// the result, because one policy's deliveries are the unit an operator reviews.
+func TestDeliveryRepositoryListFiltersByActionRule(t *testing.T) {
+	repo, conn := newDeliveryRepository(t)
+	deliveryID := uniqueDeliveryID(t)
+
+	eventID := seedEventWithDeliveries(t, conn, sampleDelivery(deliveryID, ""))
+
+	matched, matchedTotal, err := repo.List(context.Background(), models.DeliveryFilter{
+		EventID:      eventID,
+		ActionRuleID: "arule_test_rule",
+		Limit:        100,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), matchedTotal)
+	require.Len(t, matched, 1)
+
+	other, otherTotal, err := repo.List(context.Background(), models.DeliveryFilter{
+		EventID:      eventID,
+		ActionRuleID: "arule_other_rule",
+		Limit:        100,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), otherTotal)
+	assert.Empty(t, other)
 }

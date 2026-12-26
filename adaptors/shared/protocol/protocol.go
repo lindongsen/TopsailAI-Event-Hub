@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // ProtocolVersion is the wire contract version.
@@ -45,6 +46,15 @@ const MaxResponseBytes = 64 * 1024
 // unbounded or credential-bearing reason would leak into every response that
 // lists a delivery.
 const MaxReasonBytes = 512
+
+// MaxResultBytes bounds the result an adaptor reports.
+//
+// The result is stored in deliveries.result and returned by the API, so it is
+// bounded for the same reason as the reason: an unbounded value would grow the
+// stored row and every response that lists a delivery. It is larger than the
+// reason because a result is the evidence of what the action did, not a summary
+// of why it failed.
+const MaxResultBytes = 4096
 
 // ChannelRef is the channel an action is performed for.
 //
@@ -82,6 +92,7 @@ type Response struct {
 	Ok        bool   `json:"ok"`
 	Retryable bool   `json:"retryable"`
 	Reason    string `json:"reason"`
+	Result    string `json:"result,omitempty"`
 }
 
 // EncodeRequest renders one request as a single newline-terminated line.
@@ -131,7 +142,31 @@ func DecodeResponse(line []byte, wantRequestID string) (*Response, error) {
 	if len(response.Reason) > MaxReasonBytes {
 		response.Reason = response.Reason[:MaxReasonBytes]
 	}
+	// A result may be binary: a script's stdout or a destination's reply is not
+	// guaranteed to be text. The stored column is text and PostgreSQL refuses
+	// invalid UTF-8, so invalid bytes are replaced before the value is bounded.
+	response.Result = strings.ToValidUTF8(response.Result, "\uFFFD")
+	// The result is bounded the same way. Truncation is rune-safe because the
+	// stored column is text: a cut inside a multi-byte character would leave
+	// invalid UTF-8 that PostgreSQL refuses to store, turning a recorded outcome
+	// into a failed write.
+	if len(response.Result) > MaxResultBytes {
+		response.Result = truncateUTF8(response.Result, MaxResultBytes)
+	}
 	return &response, nil
+}
+
+// truncateUTF8 cuts a string to at most limit bytes without splitting a
+// multi-byte character.
+func truncateUTF8(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut]
 }
 
 // WriteResponse renders one response as a single newline-terminated line.

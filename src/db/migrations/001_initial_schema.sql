@@ -105,6 +105,8 @@ CREATE TABLE IF NOT EXISTS deliveries (
     status            TEXT NOT NULL,
     attempts          INTEGER NOT NULL DEFAULT 0,
     last_error        TEXT NOT NULL DEFAULT '',
+    result_status     TEXT NOT NULL DEFAULT '',
+    result            TEXT NOT NULL DEFAULT '',
     next_attempt_at_ms BIGINT NOT NULL DEFAULT 0,
     create_at_ms      BIGINT NOT NULL,
     update_at_ms      BIGINT NOT NULL
@@ -112,6 +114,8 @@ CREATE TABLE IF NOT EXISTS deliveries (
 
 CREATE INDEX IF NOT EXISTS idx_deliveries_event_id ON deliveries (event_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries (status);
+CREATE INDEX IF NOT EXISTS idx_deliveries_action_rule_id ON deliveries (action_rule_id);
+CREATE INDEX IF NOT EXISTS idx_deliveries_result_status ON deliveries (result_status);
 
 -- The claim query filters on status, the attempt budget, and the next-attempt
 -- timestamp, so the index matches that predicate order.

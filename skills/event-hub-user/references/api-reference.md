@@ -583,8 +583,10 @@ Configuration keys by kind:
 A `script` delivery writes one JSON object to the script's stdin (`delivery_id`,
 `event_id`, `action_rule_id`, `channel_id`, `attempt`, `source`, `type`, `labels`)
 and exports the same identifiers as `EVENT_HUB_*` variables. Exit status 0
-reaches `delivered`; a non-zero exit reaches `dead` with the status and the tail
-of the script's output in `last_error`; exceeding the budget is retryable.
+reaches `delivered` with `result_status=success` and the script's stdout in
+`result`; a non-zero exit reaches `dead` with `result_status=failure`, the stdout
+in `result`, and the exit status plus the tail of the script's stderr in
+`last_error`; exceeding the budget is retryable.
 
 Configuration is validated when the channel is stored, not when a delivery is
 attempted. Validation is delegated to the adaptor that performs the kind, so a
@@ -784,6 +786,8 @@ behind it would be a notification about nothing.
 | `status` | string | `pending`, `delivered`, or `dead`. |
 | `attempts` | int | Attempts consumed so far. Incremented when a worker claims the row, before the HTTP call. |
 | `last_error` | string | Reason of the most recent failure, empty after a success. |
+| `result_status` | string | Outcome of the most recent attempt: `success`, `failure`, or empty when no attempt has run yet. |
+| `result` | string | Content the adaptor produced for the most recent attempt, bounded to 4096 bytes. Empty when the adaptor produced nothing. |
 | `create_at_ms` | int64 | Creation time in milliseconds. |
 | `update_at_ms` | int64 | Last update time in milliseconds. |
 | `next_attempt_at_ms` | int64 | Earliest time the next attempt may run. `0` means immediately eligible. |
@@ -802,6 +806,27 @@ operator can act on.
 
 A `dead` row is kept rather than deleted: it is the evidence that a notification was
 never delivered.
+
+### Delivery result status
+
+`result_status` records the outcome of the most recent attempt, separately from
+`status`, which records where the row stands in the retry lifecycle.
+
+| Value | Meaning |
+|---|---|
+| `success` | The most recent attempt succeeded. |
+| `failure` | The most recent attempt failed, whether or not a retry remains. |
+| empty | No attempt has run yet. |
+
+A retryable failure leaves `status` at `pending` while `result_status` is already
+`failure`, so the two fields answer different questions. The adaptor decides the
+outcome: a script delivery succeeds when the script exits `0` and fails on any
+other exit status; a webhook delivery succeeds on a `2xx` response.
+
+`result` holds what the adaptor produced for that attempt, bounded to 4096 bytes
+and truncated on a character boundary. For a script delivery it is the script's
+stdout; for a webhook delivery it is the destination's reply body. It is empty
+when the adaptor produced nothing.
 
 ### Retry policy
 
@@ -854,7 +879,9 @@ Returns stored deliveries matching the query, newest first.
 |---|---|
 | `event_id` | Only deliveries of this event. |
 | `channel_id` | Only deliveries to this channel. |
+| `action_rule_id` | Only deliveries selected by this action rule. |
 | `status` | Only deliveries in this status. |
+| `result_status` | Only deliveries whose most recent attempt has this outcome: `success` or `failure`. Any other value is refused with `400` and `1001`. |
 | `offset` | Page offset, default `0`. |
 | `limit` | Page size, default `20`, clamped to `100`. A value above the cap is clamped silently rather than rejected. |
 
@@ -870,6 +897,8 @@ Returns stored deliveries matching the query, newest first.
         "action_rule_id": "arule_3b8e5c1a9d7f2e4b6c8a0d1f",
         "channel_id": "chan_9f2c1d7a4b6e8f0a1c3d5e7b",
         "status": "pending",
+        "result_status": "failure",
+        "result": "",
         "attempts": 1,
         "last_error": "connection refused",
         "create_at_ms": 1796295882262,
@@ -883,7 +912,8 @@ Returns stored deliveries matching the query, newest first.
 }
 ```
 
-`400` with `1001` when `limit` is not a positive integer or `offset` is negative.
+`400` with `1001` when `limit` is not a positive integer, `offset` is negative, or
+`result_status` is neither `success` nor `failure`.
 
 `503` with `1006` when the delivery store is unreachable.
 

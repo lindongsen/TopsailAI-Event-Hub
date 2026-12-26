@@ -39,6 +39,7 @@ var contractConstants = []string{
 	"ActionExecute",
 	"MaxResponseBytes",
 	"MaxReasonBytes",
+	"MaxResultBytes",
 }
 
 // contractTypes are the types that define the shape of a message.

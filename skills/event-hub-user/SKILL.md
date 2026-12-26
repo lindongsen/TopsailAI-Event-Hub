@@ -180,8 +180,10 @@ sent, rather than an unexplained `401`.
 
 ### Deliveries
 
-- List deliveries by event, channel, or status.
-- Read one delivery to see its attempt count and the reason of its last failure.
+- List deliveries by event, channel, action rule, status, or result status.
+- Read one delivery to see its attempt count, the outcome of its most recent
+  attempt (`result_status`), the content that attempt produced (`result`), and
+  the reason of its last failure.
 
 Deliveries are read-only. There is no create endpoint by design: a delivery row is
 created only by the intake path, inside the transaction that stores the event, so a

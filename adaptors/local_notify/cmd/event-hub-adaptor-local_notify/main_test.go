@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"eventhub/adaptorprotocol/protocol"
 )
@@ -360,6 +361,48 @@ func TestRunNotifierReportsSuccessForAWorkingNotifier(t *testing.T) {
 
 	if !response.Ok {
 		t.Fatalf("runNotifier() ok = false, want true (reason %q)", response.Reason)
+	}
+}
+
+// TestRunNotifierReportsTheNotifierOutputAsTheResult asserts what a successful
+// notifier printed is reported as the delivery result, because it is the only
+// evidence the notifier gave about the delivery.
+func TestRunNotifierReportsTheNotifierOutputAsTheResult(t *testing.T) {
+	fakeNotifier(t, "notify-send", "notification sent", 0)
+
+	response := runNotifier(context.Background(), "req-4", time.Second,
+		desktopCommand("title", "body"))
+
+	if !response.Ok {
+		t.Fatalf("runNotifier() ok = false, want true (reason %q)", response.Reason)
+	}
+	if response.Result != "notification sent" {
+		t.Fatalf("runNotifier() result = %q, want %q", response.Result, "notification sent")
+	}
+}
+
+// TestResultOfOutputIsEmptyWhenTheNotifierPrintedNothing asserts a silent
+// notifier yields an empty result rather than a diagnostic phrase, because the
+// result field answers what the action produced.
+func TestResultOfOutputIsEmptyWhenTheNotifierPrintedNothing(t *testing.T) {
+	if got := resultOfOutput([]byte("  \n")); got != "" {
+		t.Fatalf("resultOfOutput(blank) = %q, want an empty result", got)
+	}
+}
+
+// TestResultOfOutputIsBoundedAndRuneSafe asserts the result is bounded without
+// splitting a multi-byte character, because the stored column is text and
+// invalid UTF-8 would make the database refuse the write.
+func TestResultOfOutputIsBoundedAndRuneSafe(t *testing.T) {
+	// Three-byte characters make the bound land inside a character when the
+	// cut is not rune-aware.
+	value := strings.Repeat("\u4e2d", protocol.MaxResultBytes)
+	got := resultOfOutput([]byte(value))
+	if len(got) > protocol.MaxResultBytes {
+		t.Fatalf("resultOfOutput() returned %d bytes, want at most %d", len(got), protocol.MaxResultBytes)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("resultOfOutput() returned invalid UTF-8")
 	}
 }
 

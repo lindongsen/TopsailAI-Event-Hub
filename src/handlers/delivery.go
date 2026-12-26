@@ -36,10 +36,23 @@ func NewDeliveryHandler(service *services.DeliveryService, defaultListLimit, max
 // List returns stored deliveries matching the query.
 func (h *DeliveryHandler) List(c *gin.Context) {
 	filter := models.DeliveryFilter{
-		EventID:   c.Query("event_id"),
-		ChannelID: c.Query("channel_id"),
-		Status:    c.Query("status"),
-		Limit:     h.defaultListLimit,
+		EventID:      c.Query("event_id"),
+		ChannelID:    c.Query("channel_id"),
+		ActionRuleID: c.Query("action_rule_id"),
+		Status:       c.Query("status"),
+		ResultStatus: c.Query("result_status"),
+		Limit:        h.defaultListLimit,
+	}
+
+	// The result status is a closed set. An unknown value would silently match
+	// nothing, which reads as "no failures" to an operator looking for them, so
+	// it is refused instead.
+	if filter.ResultStatus != "" &&
+		filter.ResultStatus != models.DeliveryResultSuccess &&
+		filter.ResultStatus != models.DeliveryResultFailure {
+		utils.Fail(c, http.StatusBadRequest, utils.CodeInvalidRequest,
+			"result_status must be 'success' or 'failure'")
+		return
 	}
 
 	if raw := c.Query("limit"); raw != "" {
