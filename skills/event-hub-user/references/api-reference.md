@@ -667,7 +667,10 @@ rejected by the adaptor that performs the kind. The message carries the reason t
 adaptor reported, for example `config.url must use http or https` for a `webhook`
 channel, or `config.notifier must be one of desktop, wall, log` for a
 `local_notify` channel, `config.script must be a file name, not a path` for a
-`script` channel, or `config.to is required` for an `email` channel.
+`script` channel, or `config.to is required` for an `email` channel. An `email`
+channel that names a key the adaptor does not read, such as `smtp_host`,
+`username`, or `password`, is rejected the same way, because the mailbox account
+is deployment configuration and never a channel field.
 
 ### GET /v1/channels/{id}
 

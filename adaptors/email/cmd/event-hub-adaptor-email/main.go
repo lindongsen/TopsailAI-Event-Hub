@@ -31,6 +31,7 @@ import (
 	"net/smtp"
 	"net/textproto"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -336,6 +337,9 @@ func handle(loaded *settings, request *protocol.Request) *protocol.Response {
 // that is valid on one host must not be rejected because the mail server is down
 // while the operator configures it.
 func validate(loaded *settings, request *protocol.Request) *protocol.Response {
+	if err := rejectUnknownKeys(request.Channel); err != nil {
+		return protocol.Fail(request.RequestID, err.Error(), false)
+	}
 	if _, err := recipients(request.Channel, ConfigKeyTo, true); err != nil {
 		return protocol.Fail(request.RequestID, err.Error(), false)
 	}
@@ -352,6 +356,38 @@ func validate(loaded *settings, request *protocol.Request) *protocol.Response {
 		return protocol.Fail(request.RequestID, err.Error(), false)
 	}
 	return protocol.Ok(request.RequestID)
+}
+
+// rejectUnknownKeys refuses a channel configuration that names a key this
+// adaptor does not read.
+//
+// The mailbox account is deployment configuration, so a channel that carries
+// `smtp_host`, `username`, or `password` is not merely ignored: it is a caller
+// trying to choose the account that sends the mail. Ignoring the key would let
+// the channel be created and the caller believe the account was chosen, so the
+// key is refused with the reason naming it. A key this adaptor does not know is
+// refused for the same reason: it would be stored in the channel row and never
+// read, which is a configuration mistake that looks like it works.
+func rejectUnknownKeys(channel protocol.ChannelRef) error {
+	allowed := map[string]bool{
+		ConfigKeyTo:             true,
+		ConfigKeyCc:             true,
+		ConfigKeySubject:        true,
+		ConfigKeyBody:           true,
+		ConfigKeyTimeoutSeconds: true,
+	}
+	keys := make([]string, 0, len(channel.Config))
+	for key := range channel.Config {
+		if !allowed[key] {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Strings(keys)
+	return fmt.Errorf("config.%s is not a key the email adaptor reads; the mailbox account is deployment configuration, not channel configuration",
+		strings.Join(keys, ", config."))
 }
 
 // execute performs one delivery attempt.

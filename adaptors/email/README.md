@@ -118,6 +118,13 @@ SMTP envelope command.
 a delivery is attempted: a malformed address is rejected with `400` and code
 `1007` at creation, because discovering it during an incident is too late.
 
+A key the adaptor does not read is rejected too, so a channel that tries to carry
+`smtp_host`, `username`, or `password` fails at creation with the reason naming
+the key. The mailbox account belongs to the deployment, never to a channel: a
+channel that could name an account would let any caller with channel-create
+permission send mail through an account of its choosing and would store the
+credential in a row the API returns.
+
 ## Send a message: a complete trigger example
 
 The chain is the same as for every other kind: a label rule attaches a label, an

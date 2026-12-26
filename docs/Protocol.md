@@ -246,6 +246,8 @@ The script's stdout is the result and is kept in both outcomes, bounded to 4096 
 
 The mailbox account is read from the adaptor's environment: `EVENT_HUB_EMAIL_SMTP_HOST` (required), `EVENT_HUB_EMAIL_SMTP_PORT` (default 587), `EVENT_HUB_EMAIL_USERNAME`, `EVENT_HUB_EMAIL_PASSWORD`, `EVENT_HUB_EMAIL_FROM` (required), and `EVENT_HUB_EMAIL_TLS` (`starttls` default, `tls`, or `none`). A missing or malformed value refuses startup rather than defaulting, because a mail sender that starts with a wrong account fails at the first delivery, when the notification that mattered is already late. `none` is accepted only for a loopback host, because a credential sent in plaintext to another host is readable by anything on the path. The full table is in `docs/Environment_Variables.md`.
 
+A `config` key the adaptor does not read is rejected rather than ignored, so a channel that tries to name `smtp_host`, `username`, or `password` fails at creation with the reason naming the key. Ignoring it would store a credential in a row the API returns and would leave the operator believing the channel uses an account it never touches.
+
 ### Execute
 
 The adaptor opens one SMTP session, authenticates with `AUTH PLAIN` when a username is configured, and sends one `text/plain; charset=UTF-8` message. The headers are written by the adaptor rather than by a library so every value that reaches a header is checked for a line break first, which is what keeps a caller-supplied subject from injecting a header of its own. The subject is Q-encoded, the body is normalised to CRLF, and the `Message-ID` carries the request identifier so a reader can correlate the mail with the delivery record.

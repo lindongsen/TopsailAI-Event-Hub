@@ -980,3 +980,61 @@ func TestScrubResultReplacesThePasswordAndBounds(t *testing.T) {
 		t.Fatalf("scrubResult cut a multi-byte character")
 	}
 }
+
+// TestValidateRejectsAnAccountNamingKey asserts a channel cannot choose the
+// mailbox account. The account is deployment configuration, so a channel that
+// carries `smtp_host`, `username`, or `password` is refused at creation rather
+// than silently ignored, which would let the caller believe the account was
+// chosen.
+func TestValidateRejectsAnAccountNamingKey(t *testing.T) {
+	loaded := &settings{host: "smtp.example.test", port: 587, from: mustAddress("event-hub@example.test"), tlsMode: TLSModeStartTLS}
+
+	cases := map[string]string{
+		"smtp_host": "smtp.attacker.test",
+		"username":  "attacker",
+		"password":  "s3cret-pass",
+	}
+	for key, value := range cases {
+		channel := channelWith("oncall@example.test")
+		channel.Config[key] = value
+		request := &protocol.Request{
+			Protocol:  protocol.ProtocolVersion,
+			Action:    protocol.ActionValidate,
+			RequestID: "chan_test",
+			Channel:   channel,
+		}
+
+		response := handle(loaded, request)
+		if response.Ok {
+			t.Fatalf("validate accepted a channel naming config.%s", key)
+		}
+		if response.Retryable {
+			t.Fatalf("validate reported config.%s as retryable", key)
+		}
+		if !strings.Contains(response.Reason, key) {
+			t.Fatalf("the reason %q does not name config.%s", response.Reason, key)
+		}
+	}
+}
+
+// TestValidateRejectsAnUnknownKey asserts a key the adaptor does not read is
+// refused, because it would be stored in the channel row and never used.
+func TestValidateRejectsAnUnknownKey(t *testing.T) {
+	loaded := &settings{host: "smtp.example.test", port: 587, from: mustAddress("event-hub@example.test"), tlsMode: TLSModeStartTLS}
+	channel := channelWith("oncall@example.test")
+	channel.Config["reply_to"] = "someone@example.test"
+	request := &protocol.Request{
+		Protocol:  protocol.ProtocolVersion,
+		Action:    protocol.ActionValidate,
+		RequestID: "chan_test",
+		Channel:   channel,
+	}
+
+	response := handle(loaded, request)
+	if response.Ok {
+		t.Fatalf("validate accepted an unknown config key")
+	}
+	if !strings.Contains(response.Reason, "reply_to") {
+		t.Fatalf("the reason %q does not name the unknown key", response.Reason)
+	}
+}
