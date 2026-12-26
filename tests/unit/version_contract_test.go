@@ -82,8 +82,15 @@ func TestVersionFileHoldsABareProductVersion(t *testing.T) {
 		t.Fatalf("VERSION holds %q, want a bare 0.x.y product version", value)
 	}
 
-	if value != "0.1.0" {
-		t.Fatalf("VERSION holds %q, want 0.1.0", value)
+	// The file is the single source of truth, so the derivation script must read
+	// the same value. Comparing the two proves the file is the source the script
+	// reads rather than a second copy that happens to agree today.
+	out, code := runScript(t, root, "version.sh", "base")
+	if code != 0 {
+		t.Fatalf("version.sh base exited %d: %s", code, out)
+	}
+	if got := strings.TrimSpace(out); got != value {
+		t.Fatalf("version.sh base printed %q but VERSION holds %q", got, value)
 	}
 }
 
@@ -198,8 +205,12 @@ func TestMakeVersionCannotBeOverriddenFromTheCommandLine(t *testing.T) {
 	if strings.Contains(got, "9.9.9") || strings.Contains(got, "evil") {
 		t.Fatalf("a command-line value reached the derivation:\n%s", got)
 	}
-	if !strings.Contains(got, "base:    0.1.0") {
-		t.Fatalf("make version did not report the file's value:\n%s", got)
+	rawBase, err := os.ReadFile(filepath.Join(root, "VERSION"))
+	if err != nil {
+		t.Fatalf("read VERSION: %v", err)
+	}
+	if want := "base:    " + strings.TrimSpace(string(rawBase)); !strings.Contains(got, want) {
+		t.Fatalf("make version did not report the file's value %q:\n%s", want, got)
 	}
 }
 
@@ -347,8 +358,49 @@ func TestReleaseGuardRefusesAVersionFileAbsentFromHead(t *testing.T) {
 }
 
 // TestReleaseGuardRefusesAnExistingTag asserts a released version is never
-// retagged, because moving a tag rewrites what a published version means.
+// retagged, because moving a tag rewrites what a published version means. The
+// tag here marks an older commit, which is the case the guard must refuse: a
+// tag that already names this version but not this commit cannot be moved.
 func TestReleaseGuardRefusesAnExistingTag(t *testing.T) {
+	dir := newProbeRepo(t, "0.1.0")
+
+	// A second commit gives the tag a commit other than HEAD to point at, which
+	// is what makes the tag stale rather than an idempotent re-run.
+	if err := os.WriteFile(filepath.Join(dir, "later.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write later file: %v", err)
+	}
+	add := exec.Command("git", "add", "later.txt")
+	add.Dir = dir
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	commit := exec.Command("git", "-c", "user.name=probe", "-c", "user.email=probe@example.com",
+		"commit", "-q", "-m", "later")
+	commit.Dir = dir
+	if out, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+
+	cmd := exec.Command("git", "-c", "user.name=probe", "-c", "user.email=probe@example.com",
+		"tag", "-a", "v0.1.0", "-m", "probe release", "HEAD~1")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git tag: %v\n%s", err, out)
+	}
+
+	out, code := runScript(t, dir, "check-release.sh")
+	if code == 0 {
+		t.Fatalf("guard accepted a tag on another commit: %s", out)
+	}
+	if !strings.Contains(out, "not HEAD") {
+		t.Fatalf("refusal did not name the stale tag: %s", out)
+	}
+}
+
+// TestReleaseGuardSkipsWhenTheTagAlreadyMarksHead asserts the guard is
+// idempotent: a tag that already points at HEAD means this version was released
+// from this commit, so the release is skipped rather than refused.
+func TestReleaseGuardSkipsWhenTheTagAlreadyMarksHead(t *testing.T) {
 	dir := newProbeRepo(t, "0.1.0")
 
 	cmd := exec.Command("git", "-c", "user.name=probe", "-c", "user.email=probe@example.com",
@@ -359,11 +411,11 @@ func TestReleaseGuardRefusesAnExistingTag(t *testing.T) {
 	}
 
 	out, code := runScript(t, dir, "check-release.sh")
-	if code == 0 {
-		t.Fatalf("guard accepted an existing tag: %s", out)
+	if code != 0 {
+		t.Fatalf("guard refused a tag that already marks HEAD (exit %d): %s", code, out)
 	}
-	if !strings.Contains(out, "already exists") {
-		t.Fatalf("refusal did not name the existing tag: %s", out)
+	if !strings.Contains(out, "nothing to release") {
+		t.Fatalf("guard did not report the skip: %s", out)
 	}
 }
 
@@ -408,11 +460,17 @@ func TestMakeDryRunReleaseCreatesNoTag(t *testing.T) {
 		t.Fatalf("make -n release changed the tag list: before %q, after %q", before, after)
 	}
 
+	rawBase, err := os.ReadFile(filepath.Join(root, "VERSION"))
+	if err != nil {
+		t.Fatalf("read VERSION: %v", err)
+	}
+	base := strings.TrimSpace(string(rawBase))
+
 	got := string(out)
-	if !strings.Contains(got, "git tag -a \"v0.1.0\"") {
+	if !strings.Contains(got, "git tag -a \"v"+base+"\"") {
 		t.Fatalf("dry run did not show the tag command it would run:\n%s", got)
 	}
-	if !strings.Contains(got, "git push origin \"v0.1.0\"") {
+	if !strings.Contains(got, "git push origin \"v"+base+"\"") {
 		t.Fatalf("dry run did not show the push command it would run:\n%s", got)
 	}
 }
